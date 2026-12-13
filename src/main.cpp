@@ -3569,8 +3569,11 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         case WM_NCCALCSIZE: {
             if (wParam == TRUE) {
                 NCCALCSIZE_PARAMS* p = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam);
-                int cx = GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-                int cy = GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                UINT dpi = GetDpiForWindow(hwnd);
+                if (dpi == 0) dpi = 96;
+                int pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                int cx = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + pad;
+                int cy = GetSystemMetricsForDpi(SM_CYFRAME, dpi) + pad;
                 p->rgrc[0].left += cx;
                 p->rgrc[0].right -= cx;
                 p->rgrc[0].bottom -= cy;
@@ -3578,6 +3581,48 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 return 0;
             }
             break;
+        }
+        case WM_NCACTIVATE: {
+            if (IsIconic(hwnd)) break;
+            return DefWindowProcW(hwnd, msg, wParam, -1);
+        }
+        case WM_DPICHANGED: {
+            if (g.uiFont) { DeleteObject(g.uiFont); g.uiFont = nullptr; }
+            g.uiFont = CreateFontW(-DpiScale(hwnd, 13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                   CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+            for (HWND h : {g.hBtnToggleRepl, g.hFindEdit, g.hReplaceEdit, g.hBtnPrev, g.hBtnNext,
+                           g.hBtnCase, g.hBtnWord, g.hBtnRegex, g.hBtnClose, g.hBtnReplOne, g.hBtnReplAll}) {
+                if (h && g.uiFont) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(g.uiFont), TRUE);
+            }
+            if (g.statusFont) { DeleteObject(g.statusFont); g.statusFont = nullptr; }
+            if (g.fmtIcon10) { g.fmtIcon10->Release(); g.fmtIcon10 = nullptr; }
+            EnsurePathFont(hwnd);
+            for (int i = 0; i < 2; ++i) {
+                for (Doc* d : g.panes[i].docs) {
+                    if (d->view) d->view->RefreshDpi();
+                }
+                g.panes[i].DiscardMinimapBmp();
+                g.panes[i].mmDirty = true;
+            }
+            const RECT* prc = reinterpret_cast<const RECT*>(lParam);
+            if (prc) {
+                SetWindowPos(hwnd, nullptr, prc->left, prc->top,
+                             prc->right - prc->left, prc->bottom - prc->top,
+                             SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            }
+            LayoutChildren();
+            SyncPathEdit(0);
+            SyncPathEdit(1);
+            if (g.hStatus) InvalidateRect(g.hStatus, nullptr, FALSE);
+            if (g.hFind) InvalidateRect(g.hFind, nullptr, FALSE);
+            for (int i = 0; i < 2; ++i) {
+                Pane& p = g.panes[i];
+                for (HWND h : {p.hTabs, p.hPathBar, p.hGutter, p.hMinimap, p.hVScroll, p.hHScroll}) {
+                    if (h) InvalidateRect(h, nullptr, FALSE);
+                }
+            }
+            return 0;
         }
         case WM_NCHITTEST: {
             LRESULT hit = DefWindowProcW(hwnd, msg, wParam, lParam);

@@ -119,6 +119,13 @@ void GpuEditorView::SetColorSwatches(bool enabled) {
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void GpuEditorView::RefreshDpi() {
+    if (textFmt_) { textFmt_->Release(); textFmt_ = nullptr; }
+    ClearLayouts();
+    UpdateMetrics();
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void GpuEditorView::SetSearchHighlights(std::vector<int> starts, std::vector<int> lens) {
     matchStarts_ = std::move(starts);
     matchLens_ = std::move(lens);

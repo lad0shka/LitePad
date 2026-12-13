@@ -28,6 +28,7 @@ public:
     void SetZoom(int zoomPercent);
     void SetWordWrap(bool wrap);
     void SetColorSwatches(bool enabled);
+    void RefreshDpi();
 
     void SetSearchHighlights(std::vector<int> starts, std::vector<int> lens);
     void ClearSearchHighlights();

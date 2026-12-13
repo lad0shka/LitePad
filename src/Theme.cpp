@@ -112,12 +112,16 @@ void SetAppMenuDarkMode(bool isDark) {
 void ApplyWindowThemeChrome(HWND hwnd, bool isDark) {
     BOOL dark = isDark ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-    COLORREF cap = isDark ? RGB(30, 30, 32) : RGB(255, 255, 255);
-    DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &cap, sizeof(cap));
-    DWORD corner = 2; // DWMWCP_ROUND
-    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
-    MARGINS m{0, 0, 1, 0};
-    DwmExtendFrameIntoClientArea(hwnd, &m);
+    if ((GetWindowLongW(hwnd, GWL_STYLE) & WS_CHILD) == 0) {
+        COLORREF cap = isDark ? RGB(30, 30, 32) : RGB(255, 255, 255);
+        DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &cap, sizeof(cap));
+        COLORREF border = isDark ? RGB(55, 55, 60) : RGB(210, 210, 215);
+        DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
+        DWORD corner = 2; // DWMWCP_ROUND
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+        MARGINS m{0, 0, 1, 0};
+        DwmExtendFrameIntoClientArea(hwnd, &m);
+    }
 
     // Try to apply dark scrollbar/control theme on Windows 10 1903+ / Windows 11
     SetWindowTheme(hwnd, isDark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
