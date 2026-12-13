@@ -1,0 +1,91 @@
+#pragma once
+
+#define IDR_COMCTL6_MANIFEST 3
+#define IDI_APPICON        100
+#define IDR_MAINMENU       101
+#define IDR_ACCEL          102
+#define IDD_GOTOLINE       103
+#define IDC_GOTOLINE_EDIT  1001
+
+// File
+#define IDM_FILE_NEW       40001
+#define IDM_FILE_OPEN      40002
+#define IDM_FILE_SAVE      40003
+#define IDM_FILE_SAVEAS    40004
+#define IDM_FILE_EXIT      40005
+#define IDM_FILE_CLOSE     40006
+#define IDM_FILE_ASSOC_REG 40007
+#define IDM_FILE_ASSOC_UNREG 40008
+#define IDM_TAB_NEXT       40701
+#define IDM_TAB_PREV       40702
+
+// Edit
+#define IDM_EDIT_UNDO      40101
+#define IDM_EDIT_REDO      40102
+#define IDM_EDIT_CUT       40103
+#define IDM_EDIT_COPY      40104
+#define IDM_EDIT_PASTE     40105
+#define IDM_EDIT_SELECTALL 40106
+#define IDM_EDIT_COMMENT   40107
+#define IDM_EDIT_INDENT    40108
+#define IDM_EDIT_UNINDENT  40109
+
+// Search
+#define IDM_SEARCH_FIND    40201
+#define IDM_SEARCH_NEXT    40202
+#define IDM_SEARCH_REPLACE 40203
+#define IDM_SEARCH_GOTO    40204
+#define IDM_SEARCH_PREV    40205
+#define IDM_SEARCH_SYMBOL  40206
+
+// View
+#define IDM_VIEW_THEME_DARK   40301
+#define IDM_VIEW_THEME_LIGHT  40302
+#define IDM_VIEW_THEME_SYSTEM 40303
+#define IDM_VIEW_WORDWRAP     40304
+#define IDM_VIEW_LINENUMS     40305
+#define IDM_VIEW_ZOOMIN       40306
+#define IDM_VIEW_ZOOMOUT      40307
+#define IDM_VIEW_ZOOMRESET    40308
+#define IDM_VIEW_MINIMAP      40309
+#define IDM_VIEW_SPLIT        40310
+#define IDM_VIEW_COLORS       40311
+
+// Syntax
+#define IDM_SYNTAX_TEXT    40401
+#define IDM_SYNTAX_XML     40402
+#define IDM_SYNTAX_PYTHON  40403
+#define IDM_SYNTAX_CPP     40404
+#define IDM_SYNTAX_CSHARP  40405
+#define IDM_SYNTAX_JAVA    40406
+#define IDM_SYNTAX_JS      40407
+#define IDM_SYNTAX_JSON    40408
+#define IDM_SYNTAX_LUA     40409
+#define IDM_SYNTAX_BATCH   40410
+#define IDM_SYNTAX_PS      40411
+#define IDM_SYNTAX_INI     40412
+#define IDM_SYNTAX_MD      40413
+#define IDM_SYNTAX_CSS     40414
+#define IDM_SYNTAX_SQL     40415
+#define IDM_SYNTAX_YAML    40416
+#define IDM_SYNTAX_SHELL   40417
+#define IDM_SYNTAX_GO      40418
+#define IDM_SYNTAX_RUST    40419
+#define IDM_SYNTAX_LAST    40419
+
+// Encoding & Line Endings
+#define IDM_ENC_UTF8       40501
+#define IDM_ENC_UTF8BOM    40502
+#define IDM_ENC_UTF16LE    40503
+#define IDM_ENC_UTF16BE    40504
+#define IDM_ENC_ANSI1251   40505
+#define IDM_EOL_CRLF       40511
+#define IDM_EOL_LF         40512
+
+// Help
+#define IDM_HELP_ABOUT     40601
+
+// Recent files
+#define IDM_RECENT_EMPTY   40800
+#define IDM_RECENT_BASE    40801
+#define IDM_RECENT_CLEAR   40810
