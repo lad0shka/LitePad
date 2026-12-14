@@ -2159,10 +2159,24 @@ void SaveSession(int activeIdx) {
     RegWriteDw(k, L"SessionCount", static_cast<DWORD>(count));
     RegWriteDw(k, L"SessionActive", static_cast<DWORD>(activeSaved));
 
-    WINDOWPLACEMENT wp{};
-    wp.length = sizeof(wp);
-    if (GetWindowPlacement(g.hMain, &wp)) {
-        RegSetValueExW(k, L"WindowPlacement", 0, REG_BINARY, reinterpret_cast<const BYTE*>(&wp), sizeof(wp));
+    bool isMax = IsZoomed(g.hMain) != 0;
+    RECT wr{};
+    if (!isMax && !IsIconic(g.hMain)) {
+        GetWindowRect(g.hMain, &wr);
+    } else {
+        WINDOWPLACEMENT wp{};
+        wp.length = sizeof(wp);
+        if (GetWindowPlacement(g.hMain, &wp)) {
+            wr = wp.rcNormalPosition;
+            if (IsIconic(g.hMain)) isMax = (wp.flags & WPF_RESTORETOMAXIMIZED) != 0;
+        }
+    }
+    if (wr.right - wr.left >= 300 && wr.bottom - wr.top >= 200) {
+        RegWriteDw(k, L"WinLeft", static_cast<DWORD>(wr.left));
+        RegWriteDw(k, L"WinTop", static_cast<DWORD>(wr.top));
+        RegWriteDw(k, L"WinWidth", static_cast<DWORD>(wr.right - wr.left));
+        RegWriteDw(k, L"WinHeight", static_cast<DWORD>(wr.bottom - wr.top));
+        RegWriteDw(k, L"WinMax", isMax ? 1u : 0u);
     }
     RegCloseKey(k);
 }
@@ -4038,12 +4052,12 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     }
                 }
             }
+            SaveSession(origActive);
             ShowWindow(hwnd, SW_HIDE);
             if (g.hSingleMutex) {
                 CloseHandle(g.hSingleMutex);
                 g.hSingleMutex = nullptr;
             }
-            SaveSession(origActive);
             DestroyWindow(hwnd);
             return 0;
         }
@@ -4260,35 +4274,32 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int nCmdSh
 
     LoadRecent();
 
-    HWND hwnd = CreateWindowExW(
-        0, kMainWndClass, kAppName,
-        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1000, 700,
-        nullptr, nullptr, hInstance, nullptr);
-
-    if (!hwnd) return 1;
-
+    int winX = CW_USEDEFAULT, winY = CW_USEDEFAULT, winW = 1000, winH = 700;
     int showCmd = nCmdShow;
     {
         HKEY k = nullptr;
-        WINDOWPLACEMENT wp{};
-        DWORD sz = sizeof(wp), type = 0;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LitePad", 0, KEY_READ, &k) == ERROR_SUCCESS) {
-            bool ok = RegQueryValueExW(k, L"WindowPlacement", nullptr, &type, reinterpret_cast<LPBYTE>(&wp), &sz) == ERROR_SUCCESS &&
-                      type == REG_BINARY && sz == sizeof(wp) && wp.length == sizeof(wp);
+            int l = static_cast<int>(RegReadDw(k, L"WinLeft", 0));
+            int t = static_cast<int>(RegReadDw(k, L"WinTop", 0));
+            int w = static_cast<int>(RegReadDw(k, L"WinWidth", 0));
+            int h = static_cast<int>(RegReadDw(k, L"WinHeight", 0));
+            bool max = RegReadDw(k, L"WinMax", 0) != 0;
             RegCloseKey(k);
-            if (ok && MonitorFromRect(&wp.rcNormalPosition, MONITOR_DEFAULTTONULL) &&
-                wp.rcNormalPosition.right - wp.rcNormalPosition.left >= 300 &&
-                wp.rcNormalPosition.bottom - wp.rcNormalPosition.top >= 200) {
-                bool maximize = (wp.showCmd == SW_SHOWMAXIMIZED) ||
-                                (wp.showCmd == SW_SHOWMINIMIZED && (wp.flags & WPF_RESTORETOMAXIMIZED));
-                wp.showCmd = SW_HIDE;
-                wp.flags = 0;
-                SetWindowPlacement(hwnd, &wp);
-                showCmd = maximize ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+            RECT savedRc{l, t, l + w, t + h};
+            if (w >= 300 && h >= 200 && MonitorFromRect(&savedRc, MONITOR_DEFAULTTONULL)) {
+                winX = l; winY = t; winW = w; winH = h;
+                showCmd = max ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
             }
         }
     }
+
+    HWND hwnd = CreateWindowExW(
+        0, kMainWndClass, kAppName,
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        winX, winY, winW, winH,
+        nullptr, nullptr, hInstance, nullptr);
+
+    if (!hwnd) return 1;
 
     ShowWindow(hwnd, showCmd);
     UpdateWindow(hwnd);
