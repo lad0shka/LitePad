@@ -25,8 +25,49 @@ const wchar_t* kDefaultExts[] = {
 };
 
 const wchar_t* kOpenWithOnlyExts[] = {
-    L".bat", L".cmd", L".ps1", L".psm1", L".reg", L".html", L".htm", L".svg"
+    L".html", L".htm", L".svg"
 };
+
+const wchar_t* kNeverAssocExts[] = {
+    L".bat", L".cmd", L".ps1", L".psm1", L".reg"
+};
+
+void CleanupExtAssoc(const wchar_t* ext) {
+    std::wstring extKey = std::wstring(L"Software\\Classes\\") + ext;
+    HKEY hk = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, extKey.c_str(), 0, KEY_READ | KEY_WRITE, &hk) == ERROR_SUCCESS) {
+        wchar_t cur[256]{};
+        DWORD cb = sizeof(cur);
+        if (RegQueryValueExW(hk, nullptr, nullptr, nullptr, reinterpret_cast<LPBYTE>(cur), &cb) == ERROR_SUCCESS &&
+            wcscmp(cur, L"LitePad.File") == 0) {
+            wchar_t bak[256]{};
+            DWORD cbBak = sizeof(bak);
+            if (RegQueryValueExW(hk, L"LitePadBackup", nullptr, nullptr, reinterpret_cast<LPBYTE>(bak), &cbBak) == ERROR_SUCCESS && bak[0]) {
+                RegSetValueExW(hk, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(bak),
+                               static_cast<DWORD>((wcslen(bak) + 1) * sizeof(wchar_t)));
+            } else {
+                RegDeleteValueW(hk, nullptr);
+            }
+        }
+        RegDeleteValueW(hk, L"LitePadBackup");
+        RegCloseKey(hk);
+    }
+
+    std::wstring owKey = extKey + L"\\OpenWithProgids";
+    HKEY hOw = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, owKey.c_str(), 0, KEY_WRITE, &hOw) == ERROR_SUCCESS) {
+        RegDeleteValueW(hOw, L"LitePad.File");
+        RegCloseKey(hOw);
+    }
+    RegDeleteKeyW(HKEY_CURRENT_USER, owKey.c_str());
+    RegDeleteKeyW(HKEY_CURRENT_USER, extKey.c_str());
+
+    HKEY hSup = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\Applications\\LitePad.exe\\SupportedTypes", 0, KEY_WRITE, &hSup) == ERROR_SUCCESS) {
+        RegDeleteValueW(hSup, ext);
+        RegCloseKey(hSup);
+    }
+}
 
 } // namespace
 
@@ -73,6 +114,10 @@ bool RegisterFileAssociations() {
         RegSetStr(HKEY_CURRENT_USER, L"Software\\Classes\\Applications\\LitePad.exe\\SupportedTypes", ext, L"");
     }
 
+    for (const wchar_t* ext : kNeverAssocExts) {
+        CleanupExtAssoc(ext);
+    }
+
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return true;
 }
@@ -82,36 +127,9 @@ bool UnregisterFileAssociations() {
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\Applications\\LitePad.exe");
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\*\\shell\\OpenWithLitePad");
 
-    auto cleanupExt = [](const wchar_t* ext) {
-        std::wstring extKey = std::wstring(L"Software\\Classes\\") + ext;
-        HKEY hk = nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, extKey.c_str(), 0, KEY_READ | KEY_WRITE, &hk) == ERROR_SUCCESS) {
-            wchar_t cur[256]{};
-            DWORD cb = sizeof(cur);
-            if (RegQueryValueExW(hk, nullptr, nullptr, nullptr, reinterpret_cast<LPBYTE>(cur), &cb) == ERROR_SUCCESS &&
-                wcscmp(cur, L"LitePad.File") == 0) {
-                wchar_t bak[256]{};
-                DWORD cbBak = sizeof(bak);
-                if (RegQueryValueExW(hk, L"LitePadBackup", nullptr, nullptr, reinterpret_cast<LPBYTE>(bak), &cbBak) == ERROR_SUCCESS && bak[0]) {
-                    RegSetValueExW(hk, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(bak),
-                                   static_cast<DWORD>((wcslen(bak) + 1) * sizeof(wchar_t)));
-                } else {
-                    RegDeleteValueW(hk, nullptr);
-                }
-            }
-            RegDeleteValueW(hk, L"LitePadBackup");
-            RegCloseKey(hk);
-        }
-        std::wstring owKey = extKey + L"\\OpenWithProgids";
-        HKEY hOw = nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, owKey.c_str(), 0, KEY_WRITE, &hOw) == ERROR_SUCCESS) {
-            RegDeleteValueW(hOw, L"LitePad.File");
-            RegCloseKey(hOw);
-        }
-    };
-
-    for (const wchar_t* ext : kDefaultExts) cleanupExt(ext);
-    for (const wchar_t* ext : kOpenWithOnlyExts) cleanupExt(ext);
+    for (const wchar_t* ext : kDefaultExts) CleanupExtAssoc(ext);
+    for (const wchar_t* ext : kOpenWithOnlyExts) CleanupExtAssoc(ext);
+    for (const wchar_t* ext : kNeverAssocExts) CleanupExtAssoc(ext);
 
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return true;
