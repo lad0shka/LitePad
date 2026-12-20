@@ -331,6 +331,7 @@ bool TextBuffer::IsModified() const noexcept {
 
 void TextBuffer::MarkSaved() noexcept {
     savedUndoIdx_ = undoIdx_;
+    savedVersion_ = version_;
 }
 
 void TextBuffer::ClearUndo() noexcept {

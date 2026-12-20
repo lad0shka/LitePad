@@ -1,5 +1,6 @@
 #include "GpuEditorView.h"
 #include "../ColorPickerPopup.h"
+#include <shellapi.h>
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
@@ -51,6 +52,7 @@ void GpuEditorView::RegisterClass(HINSTANCE hInst) {
 }
 
 bool GpuEditorView::Create(HWND parent, HINSTANCE hInst, int x, int y, int w, int h) {
+    QueryPerformanceFrequency(&qpcFreq_);
     hwnd_ = CreateWindowExW(0, kGpuViewClass, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
                             x, y, w, h, parent, nullptr, hInst, this);
     return hwnd_ != nullptr;
@@ -119,6 +121,30 @@ void GpuEditorView::SetColorSwatches(bool enabled) {
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void GpuEditorView::SetShowWhitespace(bool show) {
+    if (showWhitespace_ == show) return;
+    showWhitespace_ = show;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void GpuEditorView::SetTabSettings(int tabSize, bool useSpaces) {
+    tabSize = (tabSize == 2) ? 2 : 4;
+    if (tabSize_ == tabSize && useSpaces_ == useSpaces) return;
+    tabSize_ = tabSize;
+    useSpaces_ = useSpaces;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void GpuEditorView::SetFontFamily(std::wstring face) {
+    if (face.empty()) face = L"Consolas";
+    if (fontFamily_ == face) return;
+    fontFamily_ = std::move(face);
+    if (textFmt_) { textFmt_->Release(); textFmt_ = nullptr; }
+    ClearLayouts();
+    UpdateMetrics();
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void GpuEditorView::RefreshDpi() {
     if (textFmt_) { textFmt_->Release(); textFmt_ = nullptr; }
     ClearLayouts();
@@ -139,11 +165,22 @@ void GpuEditorView::ClearSearchHighlights() {
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void GpuEditorView::SetDiffLines(std::vector<uint8_t> lineMarks) {
+    diffLines_ = std::move(lineMarks);
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void GpuEditorView::ClearDiffLines() {
+    if (diffLines_.empty()) return;
+    diffLines_.clear();
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void GpuEditorView::UpdateMetrics() {
     UINT dpi = hwnd_ ? GetDpiForWindow(hwnd_) : 96;
     float px = kBaseFontPt * (zoomPercent_ / 100.0f) * (static_cast<float>(dpi) / 72.0f);
     if (!textFmt_) {
-        textFmt_ = MakeTextFormat(L"Consolas", px);
+        textFmt_ = MakeTextFormat(fontFamily_.c_str(), px);
         if (textFmt_) {
             textFmt_->SetWordWrapping(wordWrap_ ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
         }
@@ -158,6 +195,10 @@ void GpuEditorView::RebuildSyntax() {
     spansMode_ = syntax_;
     spansDirty_ = false;
     if (syntax_ != SyntaxMode::PlainText && buf_.Length() > 0) {
+        if (buf_.Length() > 256 * 1024) {
+            spansDirty_ = true;
+            return;
+        }
         std::wstring all = buf_.GetAllText();
         spans_ = TokenizeText(all, syntax_);
     }
@@ -309,7 +350,8 @@ void GpuEditorView::SetScrollY(float y, bool immediate) {
         if (hwnd_) KillTimer(hwnd_, IDT_SMOOTH_SCROLL);
         scrollY_ = y;
     } else if (hwnd_) {
-        SetTimer(hwnd_, IDT_SMOOTH_SCROLL, 16, nullptr);
+        QueryPerformanceCounter(&lastScrollTick_);
+        SetTimer(hwnd_, IDT_SMOOTH_SCROLL, 8, nullptr);
     }
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
     if (onScroll) onScroll();
@@ -340,9 +382,15 @@ void GpuEditorView::EnsureCaretVisible() {
 
 void GpuEditorView::SetSelection(int anchor, int caret, bool ensureVisible) {
     int len = buf_.Length();
-    anchor_ = std::clamp(anchor, 0, len);
-    caret_ = std::clamp(caret, 0, len);
-    ResetCaretBlink();
+    int newAnchor = std::clamp(anchor, 0, len);
+    int newCaret = std::clamp(caret, 0, len);
+    if (newAnchor == anchor_ && newCaret == caret_) {
+        if (ensureVisible) EnsureCaretVisible();
+        return;
+    }
+    anchor_ = newAnchor;
+    caret_ = newCaret;
+    if (!dragging_) ResetCaretBlink();
     if (ensureVisible) EnsureCaretVisible();
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
     if (onSelection) onSelection();
@@ -386,10 +434,16 @@ int GpuEditorView::OffsetFromPoint(float x, float y) {
 void GpuEditorView::DrawRangeRects(IDWriteTextLayout* layout, const std::vector<ColorMatch>& colors,
                                    int lineStart, int lineLen,
                                    int rStart, int rEnd, float originX, float originY,
-                                   COLORREF color, float alpha) {
+                                   COLORREF color, float alpha, bool isSelection) {
     int s = std::max(rStart, lineStart) - lineStart;
     int e = std::min(rEnd, lineStart + lineLen) - lineStart;
-    if (s >= e) return;
+    bool hasNewline = isSelection && (rEnd > lineStart + lineLen) && (rStart <= lineStart + lineLen);
+    if (s >= e) {
+        if (hasNewline) {
+            target_.Fill(D2D1::RectF(originX, originY, originX + charW_ * 0.75f, originY + lineH_), color, alpha);
+        }
+        return;
+    }
     int ds = BufToDisp(colors, s);
     int de = BufToDisp(colors, e);
     if (ds >= de) return;
@@ -397,11 +451,20 @@ void GpuEditorView::DrawRangeRects(IDWriteTextLayout* layout, const std::vector<
     UINT32 count = 0;
     layout->HitTestTextRange(static_cast<UINT32>(ds), static_cast<UINT32>(de - ds),
                              originX, originY, metrics, 8, &count);
-    for (UINT32 i = 0; i < std::min<UINT32>(count, 8); ++i) {
-        target_.Fill(D2D1::RectF(metrics[i].left, metrics[i].top,
-                                 metrics[i].left + metrics[i].width,
-                                 metrics[i].top + metrics[i].height),
-                     color, alpha);
+    UINT32 n = std::min<UINT32>(count, 8);
+    bool singleLine = isSelection && !hasNewline && (rStart >= lineStart);
+    for (UINT32 i = 0; i < n; ++i) {
+        float left = metrics[i].left;
+        float right = metrics[i].left + metrics[i].width;
+        float top = isSelection ? originY : metrics[i].top;
+        float bottom = isSelection ? (originY + lineH_) : (metrics[i].top + metrics[i].height);
+        if (hasNewline && i + 1 == n) right += charW_ * 0.65f;
+        D2D1_RECT_F rc = D2D1::RectF(left, top, right, bottom);
+        if (singleLine && n == 1) {
+            target_.FillRound(D2D1::RoundedRect(rc, 3.0f, 3.0f), color, alpha);
+        } else {
+            target_.Fill(rc, color, alpha);
+        }
     }
 }
 
@@ -430,7 +493,7 @@ void GpuEditorView::OnPaint() {
                          palette_.isDark ? 0.04f : 0.03f);
         }
 
-        COLORREF selCol = palette_.isDark ? RGB(38, 79, 120) : RGB(173, 214, 255);
+        COLORREF selCol = palette_.isDark ? RGB(38, 102, 128) : RGB(173, 214, 255);
         COLORREF activeMatchCol = palette_.isDark ? RGB(74, 114, 88) : RGB(255, 210, 90);
         COLORREF otherMatchCol  = palette_.isDark ? RGB(54, 114, 146) : RGB(185, 222, 255);
         COLORREF wordOccCol     = palette_.isDark ? RGB(78, 92, 118) : RGB(190, 215, 245);
@@ -458,6 +521,11 @@ void GpuEditorView::OnPaint() {
             int ls = buf_.LineStart(line);
             int ll = buf_.LineLength(line);
             buf_.GetLine(line, lineText);
+
+            if (line < static_cast<int>(diffLines_.size()) && diffLines_[line] != 0) {
+                COLORREF dc = (diffLines_[line] == 1) ? RGB(46, 160, 67) : RGB(210, 153, 34);
+                target_.Fill(D2D1::RectF(0.0f, oy, static_cast<float>(rc.right), oy + lineH_), dc, 0.16f);
+            }
 
             // Indent guides (every 4 columns)
             {
@@ -515,12 +583,40 @@ void GpuEditorView::OnPaint() {
             }
 
             // Selection
-            if (selS < selE) {
-                DrawRangeRects(layout, lineColors, ls, ll, selS, selE, ox, oy, selCol, 0.75f);
+            if (selS < selE && selE >= ls && selS <= ls + ll) {
+                DrawRangeRects(layout, lineColors, ls, ll, selS, selE, ox, oy, selCol, 0.80f, true);
+            }
+            for (const auto& ec : extraCarets_) {
+                int es = (std::min)(ec.anchor, ec.caret);
+                int ee = (std::max)(ec.anchor, ec.caret);
+                if (es < ee && ee >= ls && es <= ls + ll) {
+                    DrawRangeRects(layout, lineColors, ls, ll, es, ee, ox, oy, selCol, 0.80f, true);
+                }
             }
 
             // Text
             target_.rt->DrawTextLayout(D2D1::Point2F(ox, oy), layout, tokenBrushes_[0]);
+            if (showWhitespace_ && !lineText.empty()) {
+                for (int ci = 0; ci < static_cast<int>(lineText.size()); ++ci) {
+                    wchar_t wch = lineText[ci];
+                    if (wch != L' ' && wch != L'\t') continue;
+                    int dcol = BufToDisp(lineColors, ci);
+                    FLOAT wx = 0.0f, wy = 0.0f;
+                    DWRITE_HIT_TEST_METRICS whtm{};
+                    layout->HitTestTextPosition(static_cast<UINT32>(dcol), FALSE, &wx, &wy, &whtm);
+                    float px = ox + wx;
+                    float py = oy + wy + lineH_ * 0.5f;
+                    if (wch == L' ') {
+                        float cx = px + charW_ * 0.5f;
+                        target_.Fill(D2D1::RectF(cx - 1.0f, py - 1.0f, cx + 1.0f, py + 1.0f),
+                                     palette_.gutterText, 0.45f);
+                    } else {
+                        target_.brush->SetColor(ToD2DColor(palette_.gutterText, 0.45f));
+                        target_.rt->DrawLine(D2D1::Point2F(px + 2.0f, py),
+                                            D2D1::Point2F(px + charW_ * 1.5f, py), target_.brush, 1.0f);
+                    }
+                }
+            }
             // Inline clickable color swatch squares directly in front of each color literal
             if (colorSwatches_ && !lineColors.empty()) {
                 float swatchSz = std::round(lineH_ * 0.62f);
@@ -556,14 +652,22 @@ void GpuEditorView::OnPaint() {
 
         // Caret
         if (caretVisible_ && GetFocus() == hwnd_) {
-            if (LayoutEntry* ce = GetLineEntry(caretLine)) {
-                int col = BufToDisp(ce->colors, caret_ - buf_.LineStart(caretLine));
-                float cx = 0.0f, cy = 0.0f;
-                DWRITE_HIT_TEST_METRICS htm{};
-                ce->layout->HitTestTextPosition(static_cast<UINT32>(col), FALSE, &cx, &cy, &htm);
-                float x = kLeftPad - scrollX_ + cx;
-                float y = static_cast<float>(caretLine) * lineH_ - scrollY_ + cy;
-                target_.Fill(D2D1::RectF(x, y + 1.0f, x + 1.5f, y + lineH_ - 1.0f), palette_.editorText);
+            auto drawCaretAt = [&](int offset) {
+                int clLine = buf_.LineFromOffset(offset);
+                if (clLine < firstLine || clLine > lastLine) return;
+                if (LayoutEntry* ce = GetLineEntry(clLine)) {
+                    int col = BufToDisp(ce->colors, offset - buf_.LineStart(clLine));
+                    float cx = 0.0f, cy = 0.0f;
+                    DWRITE_HIT_TEST_METRICS htm{};
+                    ce->layout->HitTestTextPosition(static_cast<UINT32>(col), FALSE, &cx, &cy, &htm);
+                    float x = kLeftPad - scrollX_ + cx;
+                    float y = static_cast<float>(clLine) * lineH_ - scrollY_ + cy;
+                    target_.Fill(D2D1::RectF(x, y + 1.0f, x + 1.5f, y + lineH_ - 1.0f), palette_.editorText);
+                }
+            };
+            drawCaretAt(caret_);
+            for (const auto& ec : extraCarets_) {
+                drawCaretAt(ec.caret);
             }
         }
 
@@ -617,10 +721,46 @@ LRESULT CALLBACK GpuEditorView::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+static bool FindUrlAtOffset(const TextBuffer& buf, int offset, std::wstring& outUrl) {
+    int line = buf.LineFromOffset(offset);
+    int ls = buf.LineStart(line);
+    int col = offset - ls;
+    std::wstring text;
+    buf.GetLine(line, text);
+    auto isUrlStop = [](wchar_t c) {
+        return c <= L' ' || c == L'"' || c == L'\'' || c == L'<' || c == L'>' ||
+               c == L'(' || c == L')' || c == L'[' || c == L']' || c == L',';
+    };
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t h1 = text.find(L"https://", pos);
+        size_t h2 = text.find(L"http://", pos);
+        size_t start = (std::min)(h1, h2);
+        if (start == std::wstring::npos) break;
+        size_t end = start + (text[start + 4] == L's' ? 8 : 7);
+        while (end < text.size() && !isUrlStop(text[end])) ++end;
+        if (end > start + 8 && col >= static_cast<int>(start) && col <= static_cast<int>(end)) {
+            outUrl = text.substr(start, end - start);
+            return true;
+        }
+        pos = end;
+    }
+    return false;
+}
+
 LRESULT GpuEditorView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
-        case WM_ERASEBKGND:
+        case WM_ERASEBKGND: {
+            if (!target_.rt) {
+                HDC hdc = reinterpret_cast<HDC>(wParam);
+                RECT rc{};
+                GetClientRect(hwnd_, &rc);
+                HBRUSH br = CreateSolidBrush(palette_.editorBg);
+                FillRect(hdc, &rc, br);
+                DeleteObject(br);
+            }
             return 1;
+        }
         case WM_SIZE:
             if (wordWrap_) ClearLayouts();
             InvalidateRect(hwnd_, nullptr, FALSE);
@@ -637,12 +777,19 @@ LRESULT GpuEditorView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         case WM_TIMER:
             if (wParam == IDT_SMOOTH_SCROLL) {
+                LARGE_INTEGER now{};
+                QueryPerformanceCounter(&now);
+                float dt = (qpcFreq_.QuadPart > 0)
+                    ? std::clamp(static_cast<float>(now.QuadPart - lastScrollTick_.QuadPart) / static_cast<float>(qpcFreq_.QuadPart), 0.001f, 0.05f)
+                    : 0.008f;
+                lastScrollTick_ = now;
                 float diff = targetScrollY_ - scrollY_;
-                if (std::abs(diff) < 0.5f) {
+                if (std::abs(diff) < 0.35f) {
                     scrollY_ = targetScrollY_;
                     KillTimer(hwnd_, IDT_SMOOTH_SCROLL);
                 } else {
-                    scrollY_ += diff * 0.35f;
+                    float factor = 1.0f - std::exp(-20.0f * dt);
+                    scrollY_ += diff * factor;
                 }
                 InvalidateRect(hwnd_, nullptr, FALSE);
                 if (onScroll) onScroll();
@@ -666,16 +813,31 @@ LRESULT GpuEditorView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (wParam == 4) {
                 if (!dragging_) {
                     KillTimer(hwnd_, 4);
+                    dragTimerActive_ = false;
                     return 0;
                 }
+                LARGE_INTEGER now{};
+                QueryPerformanceCounter(&now);
+                float dt = (qpcFreq_.QuadPart > 0)
+                    ? std::clamp(static_cast<float>(now.QuadPart - lastDragTick_.QuadPart) / static_cast<float>(qpcFreq_.QuadPart), 0.001f, 0.05f)
+                    : 0.008f;
+                lastDragTick_ = now;
+
                 POINT pt{};
                 GetCursorPos(&pt);
                 ScreenToClient(hwnd_, &pt);
                 RECT rc{};
                 GetClientRect(hwnd_, &rc);
-                if (pt.y < 0) SetScrollY(scrollY_ - lineH_ * 1.5f, true);
-                else if (pt.y > rc.bottom) SetScrollY(scrollY_ + lineH_ * 1.5f, true);
+                float dist = 0.0f;
+                int dir = 0;
+                if (pt.y < 0) { dist = static_cast<float>(-pt.y); dir = -1; }
+                else if (pt.y > rc.bottom) { dist = static_cast<float>(pt.y - rc.bottom); dir = 1; }
+                if (dir != 0) {
+                    float speed = std::clamp(dist / 40.0f, 0.5f, 8.0f) * lineH_ * 24.0f * dt;
+                    SetScrollY(scrollY_ + dir * speed, true);
+                }
                 SetSelection(anchor_, OffsetFromPoint(static_cast<float>(pt.x), static_cast<float>(pt.y)), false);
+                UpdateWindow(hwnd_);
                 return 0;
             }
             break;
@@ -698,14 +860,23 @@ LRESULT GpuEditorView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_SETCURSOR: {
-            if (LOWORD(lParam) == HTCLIENT && colorSwatches_ && !swatches_.empty()) {
+            if (LOWORD(lParam) == HTCLIENT) {
                 POINT pt{};
                 GetCursorPos(&pt);
                 ScreenToClient(hwnd_, &pt);
-                for (const auto& sw : swatches_) {
-                    if (pt.x >= sw.rc.left && pt.x <= sw.rc.right && pt.y >= sw.rc.top && pt.y <= sw.rc.bottom) {
+                if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+                    std::wstring url;
+                    if (FindUrlAtOffset(buf_, OffsetFromPoint(static_cast<float>(pt.x), static_cast<float>(pt.y)), url)) {
                         SetCursor(LoadCursorW(nullptr, IDC_HAND));
                         return TRUE;
+                    }
+                }
+                if (colorSwatches_ && !swatches_.empty()) {
+                    for (const auto& sw : swatches_) {
+                        if (pt.x >= sw.rc.left && pt.x <= sw.rc.right && pt.y >= sw.rc.top && pt.y <= sw.rc.bottom) {
+                            SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                            return TRUE;
+                        }
                     }
                 }
             }
@@ -715,6 +886,13 @@ LRESULT GpuEditorView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             SetFocus(hwnd_);
             float x = static_cast<float>(static_cast<short>(LOWORD(lParam)));
             float y = static_cast<float>(static_cast<short>(HIWORD(lParam)));
+            if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+                std::wstring url;
+                if (FindUrlAtOffset(buf_, OffsetFromPoint(x, y), url)) {
+                    ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    return 0;
+                }
+            }
             if (colorSwatches_ && !swatches_.empty()) {
                 for (const auto& sw : swatches_) {
                     if (x >= sw.rc.left && x <= sw.rc.right && y >= sw.rc.top && y <= sw.rc.bottom) {
@@ -740,6 +918,18 @@ LRESULT GpuEditorView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             else clickCount_ = 1;
             lastClickMs_ = now;
 
+            if ((GetKeyState(VK_MENU) & 0x8000) != 0) {
+                auto it = std::find_if(extraCarets_.begin(), extraCarets_.end(),
+                                       [pos](const CaretRange& r) { return r.caret == pos; });
+                if (it != extraCarets_.end()) {
+                    extraCarets_.erase(it);
+                } else if (pos != caret_) {
+                    extraCarets_.push_back({pos, pos});
+                }
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return 0;
+            }
+            extraCarets_.clear();
             if (clickCount_ == 3) {
                 int line = buf_.LineFromOffset(pos);
                 SetSelection(buf_.LineStart(line), buf_.LineStart(line) + buf_.LineLength(line), false);
@@ -768,16 +958,26 @@ LRESULT GpuEditorView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 RECT rc{};
                 GetClientRect(hwnd_, &rc);
                 if (y < 0.0f || y > static_cast<float>(rc.bottom)) {
-                    SetTimer(hwnd_, 4, 30, nullptr);
-                } else {
+                    if (!dragTimerActive_) {
+                        dragTimerActive_ = true;
+                        QueryPerformanceCounter(&lastDragTick_);
+                        SetTimer(hwnd_, 4, 8, nullptr);
+                    }
+                } else if (dragTimerActive_) {
+                    dragTimerActive_ = false;
                     KillTimer(hwnd_, 4);
                 }
+                int oldA = anchor_, oldC = caret_;
                 SetSelection(anchor_, OffsetFromPoint(x, y), false);
+                if (anchor_ != oldA || caret_ != oldC) {
+                    UpdateWindow(hwnd_);
+                }
             }
             return 0;
         case WM_LBUTTONUP:
         case WM_CAPTURECHANGED:
             dragging_ = false;
+            dragTimerActive_ = false;
             KillTimer(hwnd_, 4);
             if (msg == WM_LBUTTONUP) ReleaseCapture();
             return 0;
@@ -889,18 +1089,42 @@ LRESULT GpuEditorView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 case VK_RETURN: HandleAutoIndent(); return 0;
                 case VK_TAB:
                     if (anchor_ != caret_ || shift) IndentSelection(shift);
-                    else InsertText(L"    ", false);
+                    else InsertText(useSpaces_ ? (tabSize_ == 2 ? L"  " : L"    ") : L"\t", false);
                     return 0;
                 case VK_BACK:   Backspace(ctrl); return 0;
                 case VK_DELETE: DeleteForward(ctrl); return 0;
-                case VK_ESCAPE: if (onEscape) onEscape(); return 0;
+                case VK_ESCAPE:
+                    if (!extraCarets_.empty()) {
+                        ClearExtraCarets();
+                        return 0;
+                    }
+                    if (onEscape) onEscape();
+                    return 0;
                 case 'A': if (ctrl) { SelectAll(); return 0; } break;
                 case 'C': if (ctrl) { CopySelection(); return 0; } break;
                 case 'D': if (ctrl && !shift) { DuplicateLine(); return 0; } break;
                 case 'K': if (ctrl && shift) { DeleteLines(); return 0; } break;
+                case 'L':
+                    if (ctrl && !shift) {
+                        int s = (std::min)(anchor_, caret_);
+                        int e = (std::max)(anchor_, caret_);
+                        int line = buf_.LineFromOffset(e);
+                        if (s == e) {
+                            int ls = buf_.LineStart(line);
+                            int le = (line + 1 < buf_.LineCount()) ? buf_.LineStart(line + 1) : buf_.Length();
+                            SetSelection(ls, le, true);
+                        } else {
+                            int ls = buf_.LineStart(buf_.LineFromOffset(s));
+                            int nextLine = (e > buf_.LineStart(line) || e == ls) ? (line + 1) : line;
+                            int le = (nextLine < buf_.LineCount()) ? buf_.LineStart(nextLine) : buf_.Length();
+                            SetSelection(ls, le, true);
+                        }
+                        return 0;
+                    }
+                    break;
                 case 'X': if (ctrl) { CutSelection(); return 0; } break;
                 case 'V': if (ctrl) { PasteClipboard(); return 0; } break;
-                case 'Z': if (ctrl) { Undo(); return 0; } break;
+                case 'Z': if (ctrl && shift) { Redo(); return 0; } if (ctrl) { Undo(); return 0; } break;
                 case 'Y': if (ctrl) { Redo(); return 0; } break;
             }
             break;
@@ -949,7 +1173,81 @@ void GpuEditorView::OnBufferMutated(int newCaret, bool ensureVisible) {
     if (onSelection) onSelection();
 }
 
+void GpuEditorView::ClearExtraCarets() {
+    if (extraCarets_.empty()) return;
+    extraCarets_.clear();
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void GpuEditorView::SelectNextOccurrence() {
+    std::wstring needle;
+    if (anchor_ != caret_) {
+        int s = (std::min)(anchor_, caret_);
+        int e = (std::max)(anchor_, caret_);
+        needle = buf_.GetRange(s, e - s);
+    } else {
+        int len = buf_.Length();
+        int s = caret_, e = caret_;
+        while (s > 0 && IsWordChar(buf_.CharAt(s - 1))) --s;
+        while (e < len && IsWordChar(buf_.CharAt(e))) ++e;
+        if (s == e) return;
+        SetSelection(s, e, true);
+        return;
+    }
+    if (needle.empty()) return;
+
+    int searchFrom = (std::max)(anchor_, caret_);
+    for (const auto& ec : extraCarets_) {
+        searchFrom = (std::max)(searchFrom, (std::max)(ec.anchor, ec.caret));
+    }
+
+    std::wstring all = buf_.GetAllText();
+    size_t pos = all.find(needle, static_cast<size_t>(searchFrom));
+    if (pos == std::wstring::npos) {
+        pos = all.find(needle, 0);
+    }
+    if (pos == std::wstring::npos) return;
+    int ns = static_cast<int>(pos);
+    int ne = ns + static_cast<int>(needle.size());
+    if (ns == (std::min)(anchor_, caret_) && ne == (std::max)(anchor_, caret_)) return;
+    for (const auto& ec : extraCarets_) {
+        if ((std::min)(ec.anchor, ec.caret) == ns && (std::max)(ec.anchor, ec.caret) == ne) return;
+    }
+    extraCarets_.push_back({ns, ne});
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void GpuEditorView::InsertText(std::wstring_view text, bool allowCoalesce) {
+    if (!extraCarets_.empty()) {
+        struct Item { int s, e; bool primary; size_t idx; };
+        std::vector<Item> items;
+        items.reserve(1 + extraCarets_.size());
+        items.push_back({(std::min)(anchor_, caret_), (std::max)(anchor_, caret_), true, 0});
+        for (size_t i = 0; i < extraCarets_.size(); ++i) {
+            items.push_back({(std::min)(extraCarets_[i].anchor, extraCarets_[i].caret),
+                             (std::max)(extraCarets_[i].anchor, extraCarets_[i].caret), false, i});
+        }
+        std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.s > b.s; });
+        int insLen = static_cast<int>(text.size());
+        for (const auto& it : items) {
+            buf_.Replace(it.s, it.e - it.s, text, caret_, it.s + insLen, false);
+            int delta = insLen - (it.e - it.s);
+            auto shift = [&](int& v) { if (v > it.s) v += delta; };
+            if (!it.primary) {
+                shift(anchor_); shift(caret_);
+                extraCarets_[it.idx] = {it.s + insLen, it.s + insLen};
+            } else {
+                anchor_ = caret_ = it.s + insLen;
+            }
+            for (size_t j = 0; j < extraCarets_.size(); ++j) {
+                if (!it.primary && j == it.idx) continue;
+                if (extraCarets_[j].anchor > it.s) extraCarets_[j].anchor += delta;
+                if (extraCarets_[j].caret > it.s) extraCarets_[j].caret += delta;
+            }
+        }
+        OnBufferMutated(caret_);
+        return;
+    }
     int s = (std::min)(anchor_, caret_);
     int e = (std::max)(anchor_, caret_);
     int oldCaret = caret_;
@@ -958,6 +1256,41 @@ void GpuEditorView::InsertText(std::wstring_view text, bool allowCoalesce) {
 }
 
 void GpuEditorView::Backspace(bool byWord) {
+    if (!extraCarets_.empty()) {
+        struct Item { int s, e; bool primary; size_t idx; };
+        std::vector<Item> items;
+        items.reserve(1 + extraCarets_.size());
+        auto makeRange = [&](int a, int c, bool prim, size_t idx) {
+            int s = (std::min)(a, c), e = (std::max)(a, c);
+            if (s == e && s > 0) --s;
+            items.push_back({s, e, prim, idx});
+        };
+        makeRange(anchor_, caret_, true, 0);
+        for (size_t i = 0; i < extraCarets_.size(); ++i) {
+            makeRange(extraCarets_[i].anchor, extraCarets_[i].caret, false, i);
+        }
+        std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.s > b.s; });
+        for (const auto& it : items) {
+            if (it.s < it.e) {
+                buf_.Replace(it.s, it.e - it.s, L"", caret_, it.s, false);
+                int delta = -(it.e - it.s);
+                if (!it.primary) {
+                    if (anchor_ > it.s) anchor_ += delta;
+                    if (caret_ > it.s) caret_ += delta;
+                    extraCarets_[it.idx] = {it.s, it.s};
+                } else {
+                    anchor_ = caret_ = it.s;
+                }
+                for (size_t j = 0; j < extraCarets_.size(); ++j) {
+                    if (!it.primary && j == it.idx) continue;
+                    if (extraCarets_[j].anchor > it.s) extraCarets_[j].anchor += delta;
+                    if (extraCarets_[j].caret > it.s) extraCarets_[j].caret += delta;
+                }
+            }
+        }
+        OnBufferMutated(caret_);
+        return;
+    }
     int s = (std::min)(anchor_, caret_);
     int e = (std::max)(anchor_, caret_);
     if (s != e) {

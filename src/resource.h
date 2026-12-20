@@ -29,6 +29,13 @@
 #define IDM_EDIT_COMMENT   40107
 #define IDM_EDIT_INDENT    40108
 #define IDM_EDIT_UNINDENT  40109
+#define IDM_EDIT_NEXTOCC   40110
+#define IDM_EDIT_SORT_ASC  40111
+#define IDM_EDIT_SORT_DESC 40112
+#define IDM_EDIT_DEDUP     40113
+#define IDM_EDIT_TRIM      40114
+#define IDM_EDIT_UPPER     40115
+#define IDM_EDIT_LOWER     40116
 
 // Search
 #define IDM_SEARCH_FIND    40201
@@ -37,6 +44,8 @@
 #define IDM_SEARCH_GOTO    40204
 #define IDM_SEARCH_PREV    40205
 #define IDM_SEARCH_SYMBOL  40206
+#define IDM_SEARCH_FINDALL 40207
+#define IDM_CMD_PALETTE    40208
 
 // View
 #define IDM_VIEW_THEME_DARK   40301
@@ -50,6 +59,12 @@
 #define IDM_VIEW_MINIMAP      40309
 #define IDM_VIEW_SPLIT        40310
 #define IDM_VIEW_COLORS       40311
+#define IDM_VIEW_WHITESPACE   40312
+#define IDM_VIEW_TAB_2        40313
+#define IDM_VIEW_TAB_4        40314
+#define IDM_VIEW_TAB_REAL     40315
+#define IDM_VIEW_FONT         40316
+#define IDM_VIEW_DIFF         40317
 
 // Syntax
 #define IDM_SYNTAX_TEXT    40401
@@ -88,4 +103,7 @@
 // Recent files
 #define IDM_RECENT_EMPTY   40800
 #define IDM_RECENT_BASE    40801
+
+#define IDM_TAB_1          40710
+#define IDM_TAB_9          40718
 #define IDM_RECENT_CLEAR   40810

@@ -18,10 +18,10 @@
 - **Custom GPU Text Engine**: hardware-accelerated Direct2D/DirectWrite rendering with smooth sub-pixel scrolling.
 - **Themes & Layout**: dark, light, and system themes, draggable tabs, split view, and a live minimap.
 - **Syntax Highlighting**: 19 modes including Plain Text, XML/HTML/SVG, Python, C/C++, C#, Java, JS/TS, JSON, Lua, Batch, PowerShell, INI/TOML, Markdown, CSS, SQL, YAML, Shell, Go, and Rust.
-- **Smart Editing**: indent guides, matching bracket and word-occurrence highlighting, auto-closing brackets/quotes, auto-indent, and quick line actions (`Ctrl+D`, `Ctrl+Shift+K`, `Alt+Up/Down`).
+- **Smart Editing**: multi-cursor (`Alt+Click`, `Alt+D`), line tools (sort, dedup, trim whitespace, case), indent guides, modified-line gutter indicators, matching bracket and word-occurrence highlighting, auto-closing brackets/quotes, auto-indent, `Ctrl+Click` URLs, and quick line actions (`Ctrl+D`, `Ctrl+L`, `Ctrl+Shift+K`, `Alt+Up/Down`).
 - **Inline Color Swatches & Picker**: clickable color squares inline before `#hex`, `rgb(...)`, `rgba(...)`, and `g(r; g; b; a)` literals, with a native Direct2D popup featuring S/V/Hue/Alpha controls, an instant screen eyedropper, and a toggle under **View → Color Swatches**.
-- **Search & Navigation**: embedded find/replace bar with RegEx support, Go to Line (`Ctrl+G`), and Go to Symbol (`Ctrl+Shift+O`).
-- **Windows Integration**: single-instance tab opening, external file change detection, per-user file associations (`--register` / `--unregister` or via menu), and UTF-8 / UTF-16 / Windows-1251 encoding support.
+- **Search & Navigation**: Command Palette (`Ctrl+Shift+P`), embedded find/replace bar (`Ctrl+F` / `Ctrl+H` toggle) with RegEx support, Find in Open Tabs (`Ctrl+Shift+F`), Split View Diff, Go to Line (`Ctrl+G`), and Go to Symbol (`Ctrl+Shift+O`).
+- **Windows Integration**: Portable mode via `LitePad.ini` (or HKCU registry), crash-recovery autosave, single-instance tab opening, memory-mapped large file loading (up to 512 MB), external file change detection, per-user file associations (`--register` / `--unregister` or via menu), and UTF-8 / UTF-16 / Windows-1251 encoding support.
 
 ## Benchmarks
 

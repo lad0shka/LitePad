@@ -26,6 +26,7 @@ public:
 
     uint64_t Version() const noexcept { return version_; }
     uint64_t LineVersion(int line) const noexcept;
+    bool IsLineModified(int line) const noexcept { return LineVersion(line) > savedVersion_; }
 
     // Edit & Undo/Redo API
     void Replace(int pos, int removeLen, std::wstring_view insertText,
@@ -66,6 +67,7 @@ private:
     std::vector<int> lineOffsets_;
     std::vector<uint64_t> lineVersions_;
     uint64_t version_ = 1;
+    uint64_t savedVersion_ = 1;
 
     std::vector<UndoOp> undoStack_;
     int undoIdx_ = 0;

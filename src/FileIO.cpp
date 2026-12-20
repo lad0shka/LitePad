@@ -120,54 +120,67 @@ const wchar_t* GetLineEndingDisplayName(LineEnding le) {
 LoadedFile LoadTextFile(const std::wstring& path) {
     LoadedFile res;
     HANDLE hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (hFile == INVALID_HANDLE_VALUE) return res;
 
     LARGE_INTEGER fileSize{};
-    if (!GetFileSizeEx(hFile, &fileSize) || fileSize.QuadPart > 128LL * 1024 * 1024) {
+    if (!GetFileSizeEx(hFile, &fileSize) || fileSize.QuadPart > 512LL * 1024 * 1024) {
         CloseHandle(hFile);
         return res;
     }
 
     size_t sz = static_cast<size_t>(fileSize.QuadPart);
-    std::vector<unsigned char> buf(sz);
-    DWORD bytesRead = 0;
-    if (sz > 0 && (!ReadFile(hFile, buf.data(), static_cast<DWORD>(sz), &bytesRead, nullptr) ||
-                   bytesRead != sz)) {
-        CloseHandle(hFile);
-        return res;
+    const unsigned char* data = nullptr;
+    HANDLE hMap = nullptr;
+    void* view = nullptr;
+    if (sz > 0) {
+        hMap = CreateFileMappingW(hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
+        if (!hMap) {
+            CloseHandle(hFile);
+            return res;
+        }
+        view = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, 0);
+        if (!view) {
+            CloseHandle(hMap);
+            CloseHandle(hFile);
+            return res;
+        }
+        data = static_cast<const unsigned char*>(view);
     }
-    CloseHandle(hFile);
 
     std::wstring raw;
-    if (sz >= 3 && buf[0] == 0xEF && buf[1] == 0xBB && buf[2] == 0xBF) {
+    if (sz >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) {
         res.encoding = TextEncoding::Utf8Bom;
-        raw = MultiByteToWide(CP_UTF8, reinterpret_cast<const char*>(buf.data() + 3),
+        raw = MultiByteToWide(CP_UTF8, reinterpret_cast<const char*>(data + 3),
                               static_cast<int>(sz - 3));
-    } else if (sz >= 2 && buf[0] == 0xFF && buf[1] == 0xFE) {
+    } else if (sz >= 2 && data[0] == 0xFF && data[1] == 0xFE) {
         res.encoding = TextEncoding::Utf16Le;
         size_t wcount = (sz - 2) / 2;
         raw.resize(wcount);
-        if (wcount > 0) memcpy(&raw[0], buf.data() + 2, wcount * 2);
-    } else if (sz >= 2 && buf[0] == 0xFE && buf[1] == 0xFF) {
+        if (wcount > 0) memcpy(&raw[0], data + 2, wcount * 2);
+    } else if (sz >= 2 && data[0] == 0xFE && data[1] == 0xFF) {
         res.encoding = TextEncoding::Utf16Be;
         size_t wcount = (sz - 2) / 2;
         raw.resize(wcount);
         for (size_t i = 0; i < wcount; ++i) {
-            raw[i] = static_cast<wchar_t>((buf[2 + i * 2] << 8) | buf[2 + i * 2 + 1]);
+            raw[i] = static_cast<wchar_t>((data[2 + i * 2] << 8) | data[2 + i * 2 + 1]);
         }
-    } else if (IsValidUtf8(reinterpret_cast<const char*>(buf.data()), sz)) {
+    } else if (IsValidUtf8(reinterpret_cast<const char*>(data), sz)) {
         res.encoding = TextEncoding::Utf8;
-        raw = MultiByteToWide(CP_UTF8, reinterpret_cast<const char*>(buf.data()),
+        raw = MultiByteToWide(CP_UTF8, reinterpret_cast<const char*>(data),
                               static_cast<int>(sz));
     } else {
         res.encoding = TextEncoding::Ansi1251;
-        raw = MultiByteToWide(1251, reinterpret_cast<const char*>(buf.data()),
+        raw = MultiByteToWide(1251, reinterpret_cast<const char*>(data),
                               static_cast<int>(sz));
     }
 
+    if (view) UnmapViewOfFile(view);
+    if (hMap) CloseHandle(hMap);
+    CloseHandle(hFile);
+
     res.lineEnding = DetectLineEnding(raw);
-    res.text = NormalizeToCrlf(raw);
+    res.text = std::move(raw);
     res.ok = true;
     return res;
 }

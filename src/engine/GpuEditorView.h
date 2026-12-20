@@ -28,10 +28,15 @@ public:
     void SetZoom(int zoomPercent);
     void SetWordWrap(bool wrap);
     void SetColorSwatches(bool enabled);
+    void SetShowWhitespace(bool show);
+    void SetTabSettings(int tabSize, bool useSpaces);
+    void SetFontFamily(std::wstring face);
     void RefreshDpi();
 
     void SetSearchHighlights(std::vector<int> starts, std::vector<int> lens);
     void ClearSearchHighlights();
+    void SetDiffLines(std::vector<uint8_t> lineMarks);
+    void ClearDiffLines();
 
     float ScrollY() const noexcept { return scrollY_; }
     float ScrollX() const noexcept { return scrollX_; }
@@ -48,6 +53,8 @@ public:
     int Caret() const noexcept { return caret_; }
     int Anchor() const noexcept { return anchor_; }
     void SetSelection(int anchor, int caret, bool ensureVisible = true);
+    void SelectNextOccurrence();
+    void ClearExtraCarets();
     void SelectAll();
     bool CopySelection() const;
     int OffsetFromPoint(float x, float y);
@@ -111,7 +118,7 @@ private:
     void DrawRangeRects(IDWriteTextLayout* layout, const std::vector<ColorMatch>& colors,
                         int lineStart, int lineLen,
                         int rStart, int rEnd, float originX, float originY,
-                        COLORREF color, float alpha);
+                        COLORREF color, float alpha, bool isSelection = false);
     void OnPaint();
     void MoveCaretHorizontal(int delta, bool extend, bool byWord);
     void MoveCaretVertical(int lineDelta, bool extend);
@@ -126,6 +133,10 @@ private:
     int zoomPercent_ = 100;
     bool wordWrap_ = false;
     bool colorSwatches_ = true;
+    bool showWhitespace_ = false;
+    int tabSize_ = 4;
+    bool useSpaces_ = true;
+    std::wstring fontFamily_ = L"Consolas";
 
     D2DTarget target_;
     IDWriteTextFormat* textFmt_ = nullptr;
@@ -140,6 +151,7 @@ private:
 
     std::vector<int> matchStarts_;
     std::vector<int> matchLens_;
+    std::vector<uint8_t> diffLines_;
 
     float lineH_ = 19.0f;
     float charW_ = 8.0f;
@@ -148,11 +160,21 @@ private:
     float scrollX_ = 0.0f;
     int maxLineCols_ = 0;
 
+    struct CaretRange {
+        int anchor = 0;
+        int caret = 0;
+    };
+
     int anchor_ = 0;
     int caret_ = 0;
+    std::vector<CaretRange> extraCarets_;
     int preferredCol_ = -1;
     bool dragging_ = false;
+    bool dragTimerActive_ = false;
     bool caretVisible_ = true;
+    LARGE_INTEGER qpcFreq_{};
+    LARGE_INTEGER lastScrollTick_{};
+    LARGE_INTEGER lastDragTick_{};
     uint64_t lastClickMs_ = 0;
     int clickCount_ = 0;
     std::vector<SwatchHit> swatches_;

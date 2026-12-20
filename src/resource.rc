@@ -38,10 +38,23 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Select &All\tCtrl+A",         IDM_EDIT_SELECTALL
         MENUITEM "Toggle &Comment\tCtrl+/",     IDM_EDIT_COMMENT
+        MENUITEM "Add &Next Occurrence\tAlt+D", IDM_EDIT_NEXTOCC
+        POPUP "&Lines"
+        BEGIN
+            MENUITEM "Sort Lines &Ascending",       IDM_EDIT_SORT_ASC
+            MENUITEM "Sort Lines &Descending",      IDM_EDIT_SORT_DESC
+            MENUITEM "Remove &Duplicate Lines",     IDM_EDIT_DEDUP
+            MENUITEM "&Trim Trailing Whitespace",   IDM_EDIT_TRIM
+            MENUITEM SEPARATOR
+            MENUITEM "&UPPERCASE",                  IDM_EDIT_UPPER
+            MENUITEM "&lowercase",                  IDM_EDIT_LOWER
+        END
     END
     POPUP "&Search"
     BEGIN
         MENUITEM "&Find...\tCtrl+F",            IDM_SEARCH_FIND
+        MENUITEM "Find in Open &Tabs...\tCtrl+Shift+F", IDM_SEARCH_FINDALL
+        MENUITEM "Command &Palette...\tCtrl+Shift+P", IDM_CMD_PALETTE
         MENUITEM "Find &Next\tF3",              IDM_SEARCH_NEXT
         MENUITEM "Find &Previous\tShift+F3",    IDM_SEARCH_PREV
         MENUITEM "&Replace...\tCtrl+H",         IDM_SEARCH_REPLACE
@@ -63,6 +76,15 @@ BEGIN
         MENUITEM "&Minimap",                    IDM_VIEW_MINIMAP
         MENUITEM "&Split View\tCtrl+\\",        IDM_VIEW_SPLIT
         MENUITEM "&Color Swatches",             IDM_VIEW_COLORS
+        MENUITEM "Show &Whitespace",            IDM_VIEW_WHITESPACE
+        POPUP "&Tab Size"
+        BEGIN
+            MENUITEM "2 Spaces",                IDM_VIEW_TAB_2
+            MENUITEM "4 Spaces",                IDM_VIEW_TAB_4
+            MENUITEM "Tabs (4)",                IDM_VIEW_TAB_REAL
+        END
+        MENUITEM "&Font...",                    IDM_VIEW_FONT
+        MENUITEM "Compare Split &Panes (Diff)", IDM_VIEW_DIFF
         MENUITEM SEPARATOR
         MENUITEM "Zoom &In\tCtrl++",            IDM_VIEW_ZOOMIN
         MENUITEM "Zoom &Out\tCtrl+-",           IDM_VIEW_ZOOMOUT
@@ -110,15 +132,31 @@ END
 IDR_ACCEL ACCELERATORS
 BEGIN
     "W",        IDM_FILE_CLOSE,     VIRTKEY, CONTROL
+    VK_F4,      IDM_FILE_CLOSE,     VIRTKEY, CONTROL
     VK_TAB,     IDM_TAB_NEXT,       VIRTKEY, CONTROL
     VK_TAB,     IDM_TAB_PREV,       VIRTKEY, CONTROL, SHIFT
     "N",        IDM_FILE_NEW,       VIRTKEY, CONTROL
+    "T",        IDM_FILE_NEW,       VIRTKEY, CONTROL
     "O",        IDM_FILE_OPEN,      VIRTKEY, CONTROL
     "S",        IDM_FILE_SAVE,      VIRTKEY, CONTROL
     "S",        IDM_FILE_SAVEAS,    VIRTKEY, CONTROL, SHIFT
     "Z",        IDM_EDIT_UNDO,      VIRTKEY, CONTROL
+    "Z",        IDM_EDIT_REDO,      VIRTKEY, CONTROL, SHIFT
     "Y",        IDM_EDIT_REDO,      VIRTKEY, CONTROL
+    "M",        IDM_VIEW_MINIMAP,   VIRTKEY, CONTROL, SHIFT
+    "1",        IDM_TAB_1,          VIRTKEY, CONTROL
+    "2",        40711,              VIRTKEY, CONTROL
+    "3",        40712,              VIRTKEY, CONTROL
+    "4",        40713,              VIRTKEY, CONTROL
+    "5",        40714,              VIRTKEY, CONTROL
+    "6",        40715,              VIRTKEY, CONTROL
+    "7",        40716,              VIRTKEY, CONTROL
+    "8",        40717,              VIRTKEY, CONTROL
+    "9",        IDM_TAB_9,          VIRTKEY, CONTROL
     "F",        IDM_SEARCH_FIND,    VIRTKEY, CONTROL
+    "F",        IDM_SEARCH_FINDALL, VIRTKEY, CONTROL, SHIFT
+    "P",        IDM_CMD_PALETTE,    VIRTKEY, CONTROL, SHIFT
+    "D",        IDM_EDIT_NEXTOCC,   VIRTKEY, ALT
     VK_F3,      IDM_SEARCH_NEXT,    VIRTKEY
     VK_F3,      IDM_SEARCH_PREV,    VIRTKEY, SHIFT
     "H",        IDM_SEARCH_REPLACE, VIRTKEY, CONTROL
@@ -132,6 +170,7 @@ BEGIN
     "0",        IDM_VIEW_ZOOMRESET, VIRTKEY, CONTROL
     VK_OEM_2,   IDM_EDIT_COMMENT,   VIRTKEY, CONTROL
     VK_OEM_5,   IDM_VIEW_SPLIT,     VIRTKEY, CONTROL
+    "Q",        IDM_FILE_EXIT,      VIRTKEY, ALT
 END
 
 IDD_GOTOLINE DIALOGEX 0, 0, 180, 68

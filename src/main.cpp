@@ -1,4 +1,5 @@
 ﻿#include <windows.h>
+#include <dwmapi.h>
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
@@ -6,6 +7,7 @@
 #include <wingdi.h>
 
 #include <algorithm>
+#include <unordered_set>
 #include <cwctype>
 #include <regex>
 #include <string>
@@ -16,6 +18,7 @@
 #include "FileIO.h"
 #include "Syntax.h"
 #include "Theme.h"
+#include "SettingsStore.h"
 #include "engine/GpuEditorView.h"
 #include "resource.h"
 
@@ -112,6 +115,10 @@ struct AppState {
 
     bool wordWrap = false;
     bool showLineNumbers = true;
+    bool showWhitespace = false;
+    int tabSize = 4;
+    bool useSpaces = true;
+    std::wstring editorFont = L"Consolas";
     int zoomPercent = 100;
 
     // Embedded find/replace bar
@@ -145,6 +152,7 @@ struct AppState {
     // Split view
     HWND hSplitter = nullptr;
     bool splitView = false;
+    bool splitDiffActive = false;
     float splitRatio = 0.5f;
     bool splitDragging = false;
 
@@ -227,48 +235,34 @@ int DpiScale(HWND hwnd, int px) {
 }
 
 void LoadSettings() {
-    HKEY hKey = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LitePad", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
-        DWORD val = 0, sz = sizeof(val);
-        if (RegQueryValueExW(hKey, L"ThemeMode", nullptr, nullptr, reinterpret_cast<LPBYTE>(&val), &sz) == ERROR_SUCCESS) {
-            if (val <= 2) g.themeMode = static_cast<ThemeMode>(val);
-        }
-        sz = sizeof(val);
-        if (RegQueryValueExW(hKey, L"WordWrap", nullptr, nullptr, reinterpret_cast<LPBYTE>(&val), &sz) == ERROR_SUCCESS) {
-            g.wordWrap = (val != 0);
-        }
-        sz = sizeof(val);
-        if (RegQueryValueExW(hKey, L"LineNumbers", nullptr, nullptr, reinterpret_cast<LPBYTE>(&val), &sz) == ERROR_SUCCESS) {
-            g.showLineNumbers = (val != 0);
-        }
-        sz = sizeof(val);
-        if (RegQueryValueExW(hKey, L"Minimap", nullptr, nullptr, reinterpret_cast<LPBYTE>(&val), &sz) == ERROR_SUCCESS) {
-            g.showMinimap = (val != 0);
-        }
-        sz = sizeof(val);
-        if (RegQueryValueExW(hKey, L"ColorSwatches", nullptr, nullptr, reinterpret_cast<LPBYTE>(&val), &sz) == ERROR_SUCCESS) {
-            g.showColorSwatches = (val != 0);
-        }
-        RegCloseKey(hKey);
-    }
+    DWORD tm = litepad::settings::ReadDword(L"ThemeMode", static_cast<DWORD>(g.themeMode));
+    if (tm <= 2) g.themeMode = static_cast<ThemeMode>(tm);
+    g.wordWrap = litepad::settings::ReadDword(L"WordWrap", 0) != 0;
+    g.showLineNumbers = litepad::settings::ReadDword(L"LineNumbers", 1) != 0;
+    g.showMinimap = litepad::settings::ReadDword(L"Minimap", 1) != 0;
+    g.showColorSwatches = litepad::settings::ReadDword(L"ColorSwatches", 1) != 0;
+    g.showWhitespace = litepad::settings::ReadDword(L"ShowWhitespace", 0) != 0;
+    int ts = static_cast<int>(litepad::settings::ReadDword(L"TabSize", 4));
+    g.tabSize = (ts == 2) ? 2 : 4;
+    g.useSpaces = litepad::settings::ReadDword(L"UseSpaces", 1) != 0;
+    g.zoomPercent = std::clamp(static_cast<int>(litepad::settings::ReadDword(L"ZoomPercent", 100)), 50, 300);
+    g.splitView = litepad::settings::ReadDword(L"SplitView", 0) != 0;
+    std::wstring ef = litepad::settings::ReadString(L"EditorFont", L"Consolas");
+    if (!ef.empty()) g.editorFont = ef;
 }
 
 void SaveSettings() {
-    HKEY hKey = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LitePad", 0, nullptr, 0,
-                          KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
-        DWORD theme = static_cast<DWORD>(g.themeMode);
-        DWORD wrap = g.wordWrap ? 1 : 0;
-        DWORD nums = g.showLineNumbers ? 1 : 0;
-        DWORD mm = g.showMinimap ? 1 : 0;
-        DWORD cs = g.showColorSwatches ? 1 : 0;
-        RegSetValueExW(hKey, L"Minimap", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&mm), sizeof(mm));
-        RegSetValueExW(hKey, L"ColorSwatches", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&cs), sizeof(cs));
-        RegSetValueExW(hKey, L"ThemeMode", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&theme), sizeof(theme));
-        RegSetValueExW(hKey, L"WordWrap", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&wrap), sizeof(wrap));
-        RegSetValueExW(hKey, L"LineNumbers", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&nums), sizeof(nums));
-        RegCloseKey(hKey);
-    }
+    litepad::settings::WriteDword(L"Minimap", g.showMinimap ? 1 : 0);
+    litepad::settings::WriteDword(L"ColorSwatches", g.showColorSwatches ? 1 : 0);
+    litepad::settings::WriteDword(L"ThemeMode", static_cast<DWORD>(g.themeMode));
+    litepad::settings::WriteDword(L"WordWrap", g.wordWrap ? 1 : 0);
+    litepad::settings::WriteDword(L"LineNumbers", g.showLineNumbers ? 1 : 0);
+    litepad::settings::WriteDword(L"ShowWhitespace", g.showWhitespace ? 1 : 0);
+    litepad::settings::WriteDword(L"TabSize", static_cast<DWORD>(g.tabSize));
+    litepad::settings::WriteDword(L"UseSpaces", g.useSpaces ? 1 : 0);
+    litepad::settings::WriteDword(L"ZoomPercent", static_cast<DWORD>(g.zoomPercent));
+    litepad::settings::WriteDword(L"SplitView", g.splitView ? 1 : 0);
+    litepad::settings::WriteString(L"EditorFont", g.editorFont);
 }
 
 std::wstring GetEditorText() {
@@ -339,7 +333,12 @@ void UpdateMenuChecks() {
     CheckMenuItem(hMenu, IDM_VIEW_WORDWRAP, MF_BYCOMMAND | (g.wordWrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_VIEW_MINIMAP, MF_BYCOMMAND | (g.showMinimap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_VIEW_SPLIT, MF_BYCOMMAND | (g.splitView ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hMenu, IDM_VIEW_DIFF, MF_BYCOMMAND | (g.splitDiffActive ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_VIEW_COLORS, MF_BYCOMMAND | (g.showColorSwatches ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hMenu, IDM_VIEW_WHITESPACE, MF_BYCOMMAND | (g.showWhitespace ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hMenu, IDM_VIEW_TAB_2, MF_BYCOMMAND | (g.useSpaces && g.tabSize == 2 ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hMenu, IDM_VIEW_TAB_4, MF_BYCOMMAND | (g.useSpaces && g.tabSize == 4 ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(hMenu, IDM_VIEW_TAB_REAL, MF_BYCOMMAND | (!g.useSpaces ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(hMenu, IDM_VIEW_LINENUMS, MF_BYCOMMAND | (g.showLineNumbers ? MF_CHECKED : MF_UNCHECKED));
 
     CheckMenuRadioItem(hMenu, IDM_SYNTAX_TEXT, IDM_SYNTAX_LAST,
@@ -356,6 +355,9 @@ void ApplyEditorFontAndColors() {
     g.curView->SetZoom(g.zoomPercent);
     g.curView->SetWordWrap(g.wordWrap);
     g.curView->SetColorSwatches(g.showColorSwatches);
+    g.curView->SetShowWhitespace(g.showWhitespace);
+    g.curView->SetTabSettings(g.tabSize, g.useSpaces);
+    g.curView->SetFontFamily(g.editorFont);
 }
 
 void ClearSearchBackColor() {
@@ -867,6 +869,10 @@ LRESULT CALLBACK GutterWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
                         float y = static_cast<float>(line) * lineH - scrollY;
                         if (y > static_cast<float>(rc.bottom)) break;
                         bool isAct = (line == activeLine);
+                        if (d->view->Buffer().IsLineModified(line)) {
+                            p.rtGutter.Fill(D2D1::RectF(0.0f, y, 3.0f, y + lineH),
+                                            g.palette.isDark ? RGB(78, 175, 110) : RGB(46, 160, 67));
+                        }
                         wchar_t num[16]{};
                         int len = wsprintfW(num, L"%d", line + 1);
                         p.rtGutter.brush->SetColor(ToD2DColor(isAct ? activeCol : g.palette.gutterText));
@@ -1699,6 +1705,10 @@ LRESULT CALLBACK FindEditProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     } else if (msg == WM_KEYDOWN) {
         bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
         bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        if (ctrl && wParam == 'A') {
+            SendMessageW(hwnd, EM_SETSEL, 0, -1);
+            return 0;
+        }
         if (wParam == VK_RETURN) {
             if (hwnd == g.hReplaceEdit) {
                 if (ctrl) ReplaceAll();
@@ -2181,6 +2191,500 @@ void SaveSession(int activeIdx) {
     RegCloseKey(k);
 }
 
+void ClearCrashBackups() {
+    std::wstring dir = litepad::settings::GetBackupDir();
+    std::wstring manifest = dir + L"\\manifest.txt";
+    WIN32_FIND_DATAW fd{};
+    HANDLE hf = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (hf != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+            }
+        } while (FindNextFileW(hf, &fd));
+        FindClose(hf);
+    }
+    DeleteFileW(manifest.c_str());
+}
+
+void SaveCrashBackups() {
+    std::wstring dir = litepad::settings::GetBackupDir();
+    CreateDirectoryW(dir.c_str(), nullptr);
+    std::wstring manifest;
+    int idx = 0;
+    for (int pi = 0; pi < 2; ++pi) {
+        for (Doc* d : g.panes[pi].docs) {
+            if (!d->modified || !d->view) continue;
+            wchar_t name[64]{};
+            swprintf_s(name, L"bak_%d.txt", idx);
+            std::wstring bakPath = dir + L"\\" + name;
+            SaveTextFile(bakPath, d->view->Buffer().GetAllText(), d->encoding, d->lineEnding);
+            manifest += name;
+            manifest += L"\t";
+            manifest += d->path.empty() ? L"" : d->path;
+            manifest += L"\n";
+            ++idx;
+        }
+    }
+    if (idx == 0) {
+        ClearCrashBackups();
+        return;
+    }
+    SaveTextFile(dir + L"\\manifest.txt", manifest, TextEncoding::Utf8, LineEnding::LF);
+}
+
+void RestoreCrashBackups() {
+    std::wstring dir = litepad::settings::GetBackupDir();
+    std::wstring manifestPath = dir + L"\\manifest.txt";
+    if (GetFileAttributesW(manifestPath.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    LoadedFile mf = LoadTextFile(manifestPath);
+    if (!mf.ok || mf.text.empty()) {
+        ClearCrashBackups();
+        return;
+    }
+    size_t pos = 0;
+    while (pos < mf.text.size()) {
+        size_t nl = mf.text.find(L'\n', pos);
+        if (nl == std::wstring::npos) nl = mf.text.size();
+        std::wstring line = mf.text.substr(pos, nl - pos);
+        if (!line.empty() && line.back() == L'\r') line.pop_back();
+        pos = nl + 1;
+        size_t tab = line.find(L'\t');
+        if (tab == std::wstring::npos) continue;
+        std::wstring bakName = line.substr(0, tab);
+        std::wstring origPath = line.substr(tab + 1);
+        LoadedFile bf = LoadTextFile(dir + L"\\" + bakName);
+        if (!bf.ok) continue;
+        NewDocTab();
+        if (g.curView) {
+            g.curView->SetText(bf.text);
+            g.filePath = origPath;
+            g.modified = true;
+            g.syntax = origPath.empty() ? SyntaxMode::PlainText : DetectSyntaxFromPath(origPath);
+            g.curView->SetSyntax(g.syntax);
+            StoreActive();
+        }
+    }
+    ClearCrashBackups();
+}
+
+void ChooseEditorFont() {
+    LOGFONTW lf{};
+    lf.lfHeight = -MulDiv(11, GetDeviceCaps(GetDC(g.hMain), LOGPIXELSY), 72);
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lf.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
+    wcsncpy_s(lf.lfFaceName, g.editorFont.c_str(), _TRUNCATE);
+
+    CHOOSEFONTW cf{};
+    cf.lStructSize = sizeof(cf);
+    cf.hwndOwner = g.hMain;
+    cf.lpLogFont = &lf;
+    cf.Flags = CF_SCREENFONTS | CF_FIXEDPITCHONLY | CF_INITTOLOGFONTSTRUCT;
+    if (ChooseFontW(&cf)) {
+        g.editorFont = lf.lfFaceName;
+        SaveSettings();
+        RefreshAllEditors(false);
+        LayoutChildren();
+    }
+}
+
+void TransformLines(int mode) {
+    if (!g.curView) return;
+    auto& buf = g.curView->Buffer();
+    int a = g.curView->Anchor();
+    int c = g.curView->Caret();
+    int s = (std::min)(a, c);
+    int e = (std::max)(a, c);
+
+    if (mode == 5 || mode == 6) {
+        if (s == e) {
+            int ln = buf.LineFromOffset(c);
+            s = buf.LineStart(ln);
+            e = s + buf.LineLength(ln);
+        }
+        if (s >= e) return;
+        std::wstring txt = buf.GetRange(s, e - s);
+        for (wchar_t& ch : txt) {
+            ch = (mode == 5) ? static_cast<wchar_t>(towupper(ch)) : static_cast<wchar_t>(towlower(ch));
+        }
+        buf.Replace(s, e - s, txt, c, s + static_cast<int>(txt.size()), false);
+        g.curView->SetSelection(s, s + static_cast<int>(txt.size()), true);
+        return;
+    }
+
+    int startLine = (s < e) ? buf.LineFromOffset(s) : 0;
+    int endLine = (s < e) ? buf.LineFromOffset(e) : (buf.LineCount() - 1);
+    if (s < e && e == buf.LineStart(endLine) && endLine > startLine) --endLine;
+
+    int rangeStart = buf.LineStart(startLine);
+    int rangeEnd = buf.LineStart(endLine) + buf.LineLength(endLine);
+    std::vector<std::wstring> lines;
+    lines.reserve(static_cast<size_t>(endLine - startLine + 1));
+    std::wstring tmp;
+    for (int ln = startLine; ln <= endLine; ++ln) {
+        buf.GetLine(ln, tmp);
+        lines.push_back(tmp);
+    }
+
+    if (mode == 1) {
+        std::sort(lines.begin(), lines.end());
+    } else if (mode == 2) {
+        std::sort(lines.begin(), lines.end(), std::greater<std::wstring>{});
+    } else if (mode == 3) {
+        std::unordered_set<std::wstring> seen;
+        std::vector<std::wstring> uniq;
+        uniq.reserve(lines.size());
+        for (const auto& l : lines) {
+            if (seen.insert(l).second) uniq.push_back(l);
+        }
+        lines = std::move(uniq);
+    } else if (mode == 4) {
+        for (auto& l : lines) {
+            while (!l.empty() && (l.back() == L' ' || l.back() == L'\t')) l.pop_back();
+        }
+    }
+
+    std::wstring out;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (i > 0) out.push_back(L'\n');
+        out += lines[i];
+    }
+    buf.Replace(rangeStart, rangeEnd - rangeStart, out, c, rangeStart, false);
+    g.curView->SetSelection(rangeStart, rangeStart, true);
+}
+
+void ToggleSplitDiff() {
+    if (g.splitDiffActive) {
+        g.splitDiffActive = false;
+        for (int pi = 0; pi < 2; ++pi) {
+            for (Doc* d : g.panes[pi].docs) {
+                if (d->view) d->view->ClearDiffLines();
+            }
+        }
+        UpdateMenuChecks();
+        return;
+    }
+    if (!g.splitView) ToggleSplitView();
+    Doc* d0 = PaneActiveDoc(g.panes[0]);
+    Doc* d1 = PaneActiveDoc(g.panes[1]);
+    if (!d0 || !d1 || !d0->view || !d1->view) return;
+
+    const auto& b0 = d0->view->Buffer();
+    const auto& b1 = d1->view->Buffer();
+    int n0 = b0.LineCount();
+    int n1 = b1.LineCount();
+    std::vector<std::wstring> l0(n0), l1(n1);
+    std::unordered_set<std::wstring> s0, s1;
+    for (int i = 0; i < n0; ++i) { b0.GetLine(i, l0[i]); s0.insert(l0[i]); }
+    for (int i = 0; i < n1; ++i) { b1.GetLine(i, l1[i]); s1.insert(l1[i]); }
+
+    std::vector<uint8_t> m0(n0, 0), m1(n1, 0);
+    for (int i = 0; i < n0; ++i) {
+        if (i < n1 && l0[i] == l1[i]) continue;
+        m0[i] = s1.count(l0[i]) ? 2 : 1;
+    }
+    for (int i = 0; i < n1; ++i) {
+        if (i < n0 && l1[i] == l0[i]) continue;
+        m1[i] = s0.count(l1[i]) ? 2 : 1;
+    }
+    d0->view->SetDiffLines(std::move(m0));
+    d1->view->SetDiffLines(std::move(m1));
+    g.splitDiffActive = true;
+    UpdateMenuChecks();
+}
+
+void ShowCommandPalette() {
+    struct CmdItem { const wchar_t* label; UINT id; };
+    static const CmdItem kCmds[] = {
+        {L"View: Theme Dark",                     IDM_VIEW_THEME_DARK},
+        {L"View: Theme Light",                    IDM_VIEW_THEME_LIGHT},
+        {L"View: Theme System",                   IDM_VIEW_THEME_SYSTEM},
+        {L"View: Toggle Word Wrap (Alt+Z)",       IDM_VIEW_WORDWRAP},
+        {L"View: Toggle Line Numbers",            IDM_VIEW_LINENUMS},
+        {L"View: Toggle Minimap (Ctrl+Shift+M)",  IDM_VIEW_MINIMAP},
+        {L"View: Toggle Split View (Ctrl+\\)",    IDM_VIEW_SPLIT},
+        {L"View: Compare Split Panes (Diff)",     IDM_VIEW_DIFF},
+        {L"View: Toggle Color Swatches",          IDM_VIEW_COLORS},
+        {L"View: Toggle Show Whitespace",         IDM_VIEW_WHITESPACE},
+        {L"View: Tab Size - 2 Spaces",            IDM_VIEW_TAB_2},
+        {L"View: Tab Size - 4 Spaces",            IDM_VIEW_TAB_4},
+        {L"View: Tab Size - Real Tabs (4)",       IDM_VIEW_TAB_REAL},
+        {L"View: Choose Font...",                 IDM_VIEW_FONT},
+        {L"View: Zoom In (Ctrl++)",               IDM_VIEW_ZOOMIN},
+        {L"View: Zoom Out (Ctrl+-)",              IDM_VIEW_ZOOMOUT},
+        {L"View: Reset Zoom (Ctrl+0)",            IDM_VIEW_ZOOMRESET},
+        {L"Search: Find (Ctrl+F)",                IDM_SEARCH_FIND},
+        {L"Search: Replace (Ctrl+H)",             IDM_SEARCH_REPLACE},
+        {L"Search: Find in Open Tabs (Ctrl+Shift+F)", IDM_SEARCH_FINDALL},
+        {L"Search: Go to Line (Ctrl+G)",          IDM_SEARCH_GOTO},
+        {L"Search: Go to Symbol (Ctrl+Shift+O)",  IDM_SEARCH_SYMBOL},
+        {L"Edit: Toggle Comment (Ctrl+/)",        IDM_EDIT_COMMENT},
+        {L"Edit: Add Next Occurrence (Alt+D)",    IDM_EDIT_NEXTOCC},
+        {L"Edit: Sort Lines Ascending",           IDM_EDIT_SORT_ASC},
+        {L"Edit: Sort Lines Descending",          IDM_EDIT_SORT_DESC},
+        {L"Edit: Remove Duplicate Lines",         IDM_EDIT_DEDUP},
+        {L"Edit: Trim Trailing Whitespace",       IDM_EDIT_TRIM},
+        {L"Edit: UPPERCASE",                      IDM_EDIT_UPPER},
+        {L"Edit: lowercase",                      IDM_EDIT_LOWER},
+        {L"File: New Tab (Ctrl+N)",               IDM_FILE_NEW},
+        {L"File: Open (Ctrl+O)",                  IDM_FILE_OPEN},
+        {L"File: Save (Ctrl+S)",                  IDM_FILE_SAVE},
+        {L"File: Save As (Ctrl+Shift+S)",         IDM_FILE_SAVEAS},
+        {L"File: Associate Files with LitePad",   IDM_FILE_ASSOC_REG},
+        {L"File: Remove LitePad Associations",    IDM_FILE_ASSOC_UNREG},
+        {L"Help: About LitePad",                  IDM_HELP_ABOUT},
+    };
+
+    struct State {
+        HWND hwnd = nullptr, hEdit = nullptr, hList = nullptr;
+        std::vector<UINT> shownIds;
+        bool done = false;
+    } st;
+
+    auto rebuild = [&](const std::wstring& q) {
+        SendMessageW(st.hList, LB_RESETCONTENT, 0, 0);
+        st.shownIds.clear();
+        std::wstring lq = q;
+        for (wchar_t& c : lq) c = static_cast<wchar_t>(towlower(c));
+        for (const auto& item : kCmds) {
+            std::wstring low = item.label;
+            for (wchar_t& c : low) c = static_cast<wchar_t>(towlower(c));
+            if (lq.empty() || low.find(lq) != std::wstring::npos) {
+                st.shownIds.push_back(item.id);
+                SendMessageW(st.hList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item.label));
+            }
+        }
+        if (!st.shownIds.empty()) SendMessageW(st.hList, LB_SETCURSEL, 0, 0);
+    };
+
+    auto runSelected = [&]() {
+        int sel = static_cast<int>(SendMessageW(st.hList, LB_GETCURSEL, 0, 0));
+        if (sel >= 0 && sel < static_cast<int>(st.shownIds.size())) {
+            UINT cmd = st.shownIds[sel];
+            st.done = true;
+            PostMessageW(g.hMain, WM_COMMAND, cmd, 0);
+        }
+    };
+
+    static bool reg = false;
+    const wchar_t* cls = L"LitePadCmdPaletteDlg";
+    if (!reg) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.hInstance = g.hInst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        wc.lpszClassName = cls;
+        wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) -> LRESULT {
+            State* s = reinterpret_cast<State*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            if (msg == WM_NCCREATE) {
+                s = static_cast<State*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s));
+                return TRUE;
+            }
+            if (msg == WM_CLOSE && s) { s->done = true; return 0; }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        };
+        RegisterClassExW(&wc);
+        reg = true;
+    }
+
+    RECT mr{};
+    GetWindowRect(g.hMain, &mr);
+    int w = DpiScale(g.hMain, 480), h = DpiScale(g.hMain, 320);
+    int x = mr.left + (mr.right - mr.left - w) / 2;
+    int y = mr.top + DpiScale(g.hMain, 64);
+    st.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, cls, L"Command Palette",
+                              WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                              x, y, w, h, g.hMain, nullptr, g.hInst, &st);
+    if (!st.hwnd) return;
+    ApplyWindowThemeChrome(st.hwnd, g.palette.isDark);
+
+    RECT cr{};
+    GetClientRect(st.hwnd, &cr);
+    int pad = DpiScale(st.hwnd, 8);
+    int editH = DpiScale(st.hwnd, 24);
+    st.hEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                               pad, pad, cr.right - pad * 2, editH, st.hwnd, reinterpret_cast<HMENU>(1), g.hInst, nullptr);
+    st.hList = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY,
+                               pad, pad * 2 + editH, cr.right - pad * 2, cr.bottom - pad * 3 - editH,
+                               st.hwnd, reinterpret_cast<HMENU>(2), g.hInst, nullptr);
+    if (g.uiFont) {
+        SendMessageW(st.hEdit, WM_SETFONT, reinterpret_cast<WPARAM>(g.uiFont), TRUE);
+        SendMessageW(st.hList, WM_SETFONT, reinterpret_cast<WPARAM>(g.uiFont), TRUE);
+    }
+    rebuild(L"");
+    SetFocus(st.hEdit);
+    EnableWindow(g.hMain, FALSE);
+
+    MSG msg{};
+    while (!st.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.hwnd == st.hEdit && msg.message == WM_KEYDOWN) {
+            if (msg.wParam == VK_ESCAPE) { st.done = true; continue; }
+            if (msg.wParam == VK_RETURN) { runSelected(); continue; }
+            if (msg.wParam == VK_DOWN || msg.wParam == VK_UP) {
+                SendMessageW(st.hList, WM_KEYDOWN, msg.wParam, msg.lParam);
+                continue;
+            }
+        }
+        if (msg.hwnd == st.hList && msg.message == WM_LBUTTONDBLCLK) {
+            runSelected();
+            continue;
+        }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { st.done = true; continue; }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) { runSelected(); continue; }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+        if (msg.hwnd == st.hEdit && (msg.message == WM_CHAR || msg.message == WM_KEYUP)) {
+            wchar_t buf[256]{};
+            GetWindowTextW(st.hEdit, buf, 256);
+            rebuild(buf);
+        }
+    }
+
+    EnableWindow(g.hMain, TRUE);
+    DestroyWindow(st.hwnd);
+    SetForegroundWindow(g.hMain);
+}
+
+void ShowFindInTabsDialog() {
+    struct Hit { int pane; int doc; int offset; int len; std::wstring label; };
+    struct State {
+        HWND hwnd = nullptr, hEdit = nullptr, hList = nullptr;
+        std::vector<Hit> hits;
+        bool done = false;
+    } st;
+
+    auto rebuild = [&](const std::wstring& q) {
+        SendMessageW(st.hList, LB_RESETCONTENT, 0, 0);
+        st.hits.clear();
+        if (q.empty()) return;
+        std::wstring lq = q;
+        for (wchar_t& c : lq) c = static_cast<wchar_t>(towlower(c));
+        for (int pi = 0; pi < 2; ++pi) {
+            for (int di = 0; di < static_cast<int>(g.panes[pi].docs.size()); ++di) {
+                Doc* d = g.panes[pi].docs[di];
+                if (!d->view) continue;
+                std::wstring title = d->path.empty() ? L"Untitled" : d->path.substr(d->path.find_last_of(L"\\/") + 1);
+                const auto& buf = d->view->Buffer();
+                int lines = buf.LineCount();
+                std::wstring lineText;
+                for (int ln = 0; ln < lines && st.hits.size() < 500; ++ln) {
+                    buf.GetLine(ln, lineText);
+                    std::wstring low = lineText;
+                    for (wchar_t& c : low) c = static_cast<wchar_t>(towlower(c));
+                    size_t p = low.find(lq);
+                    if (p != std::wstring::npos) {
+                        std::wstring trimmed = lineText;
+                        size_t first = trimmed.find_first_not_of(L" \t");
+                        if (first != std::wstring::npos) trimmed = trimmed.substr(first);
+                        if (trimmed.size() > 80) trimmed.resize(80);
+                        wchar_t hdr[128]{};
+                        swprintf_s(hdr, L"%s:%d  ", title.c_str(), ln + 1);
+                        std::wstring lbl = std::wstring(hdr) + trimmed;
+                        st.hits.push_back({pi, di, buf.LineStart(ln) + static_cast<int>(p), static_cast<int>(q.size()), lbl});
+                        SendMessageW(st.hList, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(lbl.c_str()));
+                    }
+                }
+            }
+        }
+        if (!st.hits.empty()) SendMessageW(st.hList, LB_SETCURSEL, 0, 0);
+    };
+
+    auto jumpSelected = [&]() {
+        int sel = static_cast<int>(SendMessageW(st.hList, LB_GETCURSEL, 0, 0));
+        if (sel >= 0 && sel < static_cast<int>(st.hits.size())) {
+            const Hit& h = st.hits[sel];
+            if (h.pane != g.activePane) FocusPane(h.pane);
+            SwitchToDoc(h.doc);
+            if (g.curView) {
+                g.curView->SetSelection(h.offset, h.offset + h.len, true);
+                SetFocus(g.hEdit);
+            }
+            st.done = true;
+        }
+    };
+
+    static bool reg = false;
+    const wchar_t* cls = L"LitePadFindInTabsDlg";
+    if (!reg) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.hInstance = g.hInst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        wc.lpszClassName = cls;
+        wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) -> LRESULT {
+            State* s = reinterpret_cast<State*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            if (msg == WM_NCCREATE) {
+                s = static_cast<State*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s));
+                return TRUE;
+            }
+            if (msg == WM_CLOSE && s) { s->done = true; return 0; }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        };
+        RegisterClassExW(&wc);
+        reg = true;
+    }
+
+    RECT mr{};
+    GetWindowRect(g.hMain, &mr);
+    int w = DpiScale(g.hMain, 540), h = DpiScale(g.hMain, 340);
+    int x = mr.left + (mr.right - mr.left - w) / 2;
+    int y = mr.top + (mr.bottom - mr.top - h) / 2;
+    st.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, cls, L"Find in Open Tabs",
+                              WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                              x, y, w, h, g.hMain, nullptr, g.hInst, &st);
+    if (!st.hwnd) return;
+    ApplyWindowThemeChrome(st.hwnd, g.palette.isDark);
+
+    RECT cr{};
+    GetClientRect(st.hwnd, &cr);
+    int pad = DpiScale(st.hwnd, 8);
+    int editH = DpiScale(st.hwnd, 24);
+    st.hEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                               pad, pad, cr.right - pad * 2, editH, st.hwnd, reinterpret_cast<HMENU>(1), g.hInst, nullptr);
+    st.hList = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | LBS_NOTIFY,
+                               pad, pad * 2 + editH, cr.right - pad * 2, cr.bottom - pad * 3 - editH,
+                               st.hwnd, reinterpret_cast<HMENU>(2), g.hInst, nullptr);
+    if (g.uiFont) {
+        SendMessageW(st.hEdit, WM_SETFONT, reinterpret_cast<WPARAM>(g.uiFont), TRUE);
+        SendMessageW(st.hList, WM_SETFONT, reinterpret_cast<WPARAM>(g.uiFont), TRUE);
+    }
+    SetFocus(st.hEdit);
+    EnableWindow(g.hMain, FALSE);
+
+    MSG msg{};
+    while (!st.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.hwnd == st.hEdit && msg.message == WM_KEYDOWN) {
+            if (msg.wParam == VK_ESCAPE) { st.done = true; continue; }
+            if (msg.wParam == VK_RETURN) { jumpSelected(); continue; }
+            if (msg.wParam == VK_DOWN || msg.wParam == VK_UP) {
+                SendMessageW(st.hList, WM_KEYDOWN, msg.wParam, msg.lParam);
+                continue;
+            }
+        }
+        if (msg.hwnd == st.hList && msg.message == WM_LBUTTONDBLCLK) {
+            jumpSelected();
+            continue;
+        }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { st.done = true; continue; }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) { jumpSelected(); continue; }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+        if (msg.hwnd == st.hEdit && (msg.message == WM_CHAR || msg.message == WM_KEYUP)) {
+            wchar_t buf[256]{};
+            GetWindowTextW(st.hEdit, buf, 256);
+            rebuild(buf);
+        }
+    }
+
+    EnableWindow(g.hMain, TRUE);
+    DestroyWindow(st.hwnd);
+    SetForegroundWindow(g.hMain);
+}
+
 void RestoreSession() {
     HKEY k = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LitePad", 0, KEY_READ, &k) != ERROR_SUCCESS) return;
@@ -2211,6 +2715,7 @@ void RestoreSession() {
         }
     }
     g.restoringSession = false;
+    RestoreCrashBackups();
     UpdateStatusBar();
 }
 
@@ -3712,8 +4217,15 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             UpdateTitle();
             RebuildRecentMenu();
             SetFocus(g.hEdit);
+            SetTimer(hwnd, 501, 30000, nullptr);
             return 0;
         }
+        case WM_TIMER:
+            if (wParam == 501) {
+                SaveCrashBackups();
+                return 0;
+            }
+            break;
 
         case WM_SETFOCUS:
             if (g.hEdit) SetFocus(g.hEdit);
@@ -3783,9 +4295,44 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 case IDM_EDIT_PASTE:    if (g.curView) g.curView->PasteClipboard(); break;
                 case IDM_EDIT_SELECTALL:if (g.curView) g.curView->SelectAll(); break;
                 case IDM_EDIT_COMMENT:  if (g.curView) g.curView->ToggleComment(); break;
+                case IDM_EDIT_NEXTOCC:  if (g.curView) g.curView->SelectNextOccurrence(); break;
+                case IDM_EDIT_SORT_ASC: TransformLines(1); break;
+                case IDM_EDIT_SORT_DESC:TransformLines(2); break;
+                case IDM_EDIT_DEDUP:    TransformLines(3); break;
+                case IDM_EDIT_TRIM:     TransformLines(4); break;
+                case IDM_EDIT_UPPER:    TransformLines(5); break;
+                case IDM_EDIT_LOWER:    TransformLines(6); break;
 
-                case IDM_SEARCH_FIND:   ShowFindBar(false); break;
-                case IDM_SEARCH_REPLACE:ShowFindBar(true); break;
+                case IDM_SEARCH_FIND: {
+                    bool hasNewSel = false;
+                    if (g.curView && GetFocus() != g.hFindEdit && GetFocus() != g.hReplaceEdit) {
+                        std::wstring sel = g.curView->GetSelectedText();
+                        if (!sel.empty() && sel.size() <= 200 &&
+                            sel.find(L'\r') == std::wstring::npos && sel.find(L'\n') == std::wstring::npos &&
+                            sel != g.findQuery) {
+                            hasNewSel = true;
+                        }
+                    }
+                    if (g.findVisible && !g.findReplaceMode && !hasNewSel) HideFindBar();
+                    else ShowFindBar(false);
+                    break;
+                }
+                case IDM_SEARCH_FINDALL: ShowFindInTabsDialog(); break;
+                case IDM_CMD_PALETTE:    ShowCommandPalette(); break;
+                case IDM_SEARCH_REPLACE: {
+                    bool hasNewSel = false;
+                    if (g.curView && GetFocus() != g.hFindEdit && GetFocus() != g.hReplaceEdit) {
+                        std::wstring sel = g.curView->GetSelectedText();
+                        if (!sel.empty() && sel.size() <= 200 &&
+                            sel.find(L'\r') == std::wstring::npos && sel.find(L'\n') == std::wstring::npos &&
+                            sel != g.findQuery) {
+                            hasNewSel = true;
+                        }
+                    }
+                    if (g.findVisible && g.findReplaceMode && !hasNewSel) HideFindBar();
+                    else ShowFindBar(true);
+                    break;
+                }
                 case IDM_SEARCH_NEXT:
                     if (g.findQuery.empty()) ShowFindBar(false);
                     else FindNextMatch(true, false);
@@ -3805,6 +4352,16 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     g.recent.clear();
                     SaveRecent();
                     RebuildRecentMenu();
+                    break;
+                default:
+                    if (LOWORD(wParam) >= IDM_TAB_1 && LOWORD(wParam) <= IDM_TAB_9) {
+                        int idx = LOWORD(wParam) - IDM_TAB_1;
+                        int count = static_cast<int>(CurPane().docs.size());
+                        if (count > 0) {
+                            if (LOWORD(wParam) == IDM_TAB_9) idx = count - 1;
+                            if (idx < count) SwitchToDoc(idx);
+                        }
+                    }
                     break;
                 case IDM_SEARCH_GOTO:
                     DialogBoxW(g.hInst, MAKEINTRESOURCEW(IDD_GOTOLINE), hwnd, GoToLineDlgProc);
@@ -3896,6 +4453,36 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     g.showColorSwatches = !g.showColorSwatches;
                     SaveSettings();
                     ApplyColorSwatches();
+                    break;
+                case IDM_VIEW_WHITESPACE:
+                    g.showWhitespace = !g.showWhitespace;
+                    SaveSettings();
+                    RefreshAllEditors(false);
+                    UpdateMenuChecks();
+                    break;
+                case IDM_VIEW_TAB_2:
+                    g.tabSize = 2; g.useSpaces = true;
+                    SaveSettings();
+                    RefreshAllEditors(false);
+                    UpdateMenuChecks();
+                    break;
+                case IDM_VIEW_TAB_4:
+                    g.tabSize = 4; g.useSpaces = true;
+                    SaveSettings();
+                    RefreshAllEditors(false);
+                    UpdateMenuChecks();
+                    break;
+                case IDM_VIEW_TAB_REAL:
+                    g.tabSize = 4; g.useSpaces = false;
+                    SaveSettings();
+                    RefreshAllEditors(false);
+                    UpdateMenuChecks();
+                    break;
+                case IDM_VIEW_FONT:
+                    ChooseEditorFont();
+                    break;
+                case IDM_VIEW_DIFF:
+                    ToggleSplitDiff();
                     break;
                 case IDM_VIEW_LINENUMS:
                     g.showLineNumbers = !g.showLineNumbers;
@@ -4053,6 +4640,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 }
             }
             SaveSession(origActive);
+            SaveSettings();
+            ClearCrashBackups();
             ShowWindow(hwnd, SW_HIDE);
             if (g.hSingleMutex) {
                 CloseHandle(g.hSingleMutex);
@@ -4172,12 +4761,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int nCmdSh
 
     g.hInst = hInstance;
     LoadSettings();
+    g.palette = GetThemePalette(g.themeMode);
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = MainWndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = CreateSolidBrush(g.palette.editorBg);
     wc.hIcon = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR));
     wc.hIconSm = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR));
     wc.lpszMenuName = nullptr;
@@ -4277,19 +4868,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int nCmdSh
     int winX = CW_USEDEFAULT, winY = CW_USEDEFAULT, winW = 1000, winH = 700;
     int showCmd = nCmdShow;
     {
-        HKEY k = nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\LitePad", 0, KEY_READ, &k) == ERROR_SUCCESS) {
-            int l = static_cast<int>(RegReadDw(k, L"WinLeft", 0));
-            int t = static_cast<int>(RegReadDw(k, L"WinTop", 0));
-            int w = static_cast<int>(RegReadDw(k, L"WinWidth", 0));
-            int h = static_cast<int>(RegReadDw(k, L"WinHeight", 0));
-            bool max = RegReadDw(k, L"WinMax", 0) != 0;
-            RegCloseKey(k);
-            RECT savedRc{l, t, l + w, t + h};
-            if (w >= 300 && h >= 200 && MonitorFromRect(&savedRc, MONITOR_DEFAULTTONULL)) {
-                winX = l; winY = t; winW = w; winH = h;
-                showCmd = max ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
-            }
+        int l = static_cast<int>(litepad::settings::ReadDword(L"WinLeft", 0));
+        int t = static_cast<int>(litepad::settings::ReadDword(L"WinTop", 0));
+        int w = static_cast<int>(litepad::settings::ReadDword(L"WinWidth", 0));
+        int h = static_cast<int>(litepad::settings::ReadDword(L"WinHeight", 0));
+        bool max = litepad::settings::ReadDword(L"WinMax", 0) != 0;
+        RECT savedRc{l, t, l + w, t + h};
+        if (w >= 300 && h >= 200 && MonitorFromRect(&savedRc, MONITOR_DEFAULTTONULL)) {
+            winX = l; winY = t; winW = w; winH = h;
+            showCmd = max ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
         }
     }
 
@@ -4301,8 +4888,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int nCmdSh
 
     if (!hwnd) return 1;
 
-    ShowWindow(hwnd, showCmd);
-    UpdateWindow(hwnd);
+    BOOL cloak = TRUE;
+    DwmSetWindowAttribute(hwnd, 13 /* DWMWA_CLOAK */, &cloak, sizeof(cloak));
 
     RestoreSession();
 
@@ -4312,6 +4899,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR lpCmdLine, int nCmdSh
         DoFileOpenPath(argv[i]);
     }
     if (argv) LocalFree(argv);
+
+    ShowWindow(hwnd, showCmd);
+    UpdateWindow(hwnd);
+    cloak = FALSE;
+    DwmSetWindowAttribute(hwnd, 13 /* DWMWA_CLOAK */, &cloak, sizeof(cloak));
 
     HACCEL hAccel = LoadAcceleratorsW(hInstance, MAKEINTRESOURCEW(IDR_ACCEL));
     MSG msg{};
