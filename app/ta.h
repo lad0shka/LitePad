@@ -4,6 +4,8 @@
 //
 // Drawing is immediate: frame() draws everything and notes the places that can be pressed (hits_), the mouse asks them.
 #pragma once
+#include <atomic>
+#include <thread>
 #include <windows.h>
 #include <cstdint>
 #include <functional>
@@ -55,6 +57,7 @@ struct Doc {
     std::vector<uint8_t> syn{0};        // state at the start of each line; [0, syn_n] are known
     int syn_n = 0;
     std::vector<int> rows;              // with wrapping: the first row of each line, and the end
+    int rows_tail = -1;                // after an edit in one place: the first line below it, whose rows only move; -1: not known
     int rows_cols = -1, rows_from = 0;  // the width they were counted for; lines from here on are to be counted again
     double top = 0;                     // scrolled, in rows
     float left = 0;                     // ... in columns
@@ -258,7 +261,12 @@ struct App {
     void show_caret(bool center = false);
     void clamp_scroll(Doc& d);
     bool bracket_pair(Doc& d, TextPos& a, TextPos& b);
-    void edited(bool changed);          // after a command on the open text
+    void edited(bool changed, bool one = false);   // after a command on the open text; one: it ends at the caret, nothing below that line changed
+    std::thread draft_job;              // writes drafts: half a second for 4 MB, too long for the window
+    std::atomic<bool> draft_busy{false};
+    void draft_gone(const std::wstring& key);
+    void draft_wait();                  // before anything else touches the folder of drafts
+    ~App() { draft_wait(); }
     void command(int c);
     bool text_key(WPARAM vk, bool ctrl, bool shift, bool alt);
     void find_run();

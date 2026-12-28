@@ -313,7 +313,7 @@ bool App::save(Doc& d, bool force, bool unlock) {
     d.t.saved();
     d.strip = Doc::NONE;
     d.draft_due = false;
-    text_file::draft_remove(drafts, d.key);
+    draft_gone(d.key);
     say = L"Saved";
     redraw();
     return true;
@@ -349,7 +349,7 @@ bool App::save_as(Doc& d) {
         d.diff = cmp;
         return false;
     }
-    text_file::draft_remove(drafts, old);
+    draft_gone(old);
     d.key = path;
     d.patch = diff_view::is_patch_name(path);
     d.lang = d.used > (32u << 20) ? LANG_NONE : syn_lang_for_path(path);
@@ -386,7 +386,7 @@ void App::close(int i, bool sure) {
                   {{L"Save", [this, at] { const int k = at(); if (k >= 0 && save(*docs[static_cast<size_t>(k)])) close(k, true); }}, {L"Don't save", [this, at] { close(at(), true); }}, {L"Cancel", nullptr}}});
         return;
     }
-    text_file::draft_remove(drafts, p->key);
+    draft_gone(p->key);
     if (hit_doc == p) hit_doc = nullptr;
     if (md_doc == p) md_doc = nullptr;
     if (p->used < (16u << 20)) {
@@ -532,7 +532,7 @@ void App::reload(Doc& d) {
     }
     d.top = top;
     d.t.set_caret(d.t.clamp(p));
-    text_file::draft_remove(drafts, d.key);
+    draft_gone(d.key);
     hit_doc = nullptr;
     redraw();
 }
@@ -559,20 +559,40 @@ void App::compare(Doc& d) {
 
 // --- drafts, session, settings ---
 
+void App::draft_wait() { if (draft_job.joinable()) draft_job.join(); }
+
+void App::draft_gone(const std::wstring& key) {
+    draft_wait();
+    text_file::draft_remove(drafts, key);
+}
+
 void App::save_drafts() {
     if (!store || second || !set.rest) return;
+    if (draft_busy) {   // the last ones are still being written: a little later
+        SetTimer(hwnd, TM_DRAFT, 500, nullptr);
+        return;
+    }
+    std::vector<text_file::Draft> work;
     for (auto& d : docs) {
         if (!d->draft_due || d->diff || d->used > kDraftBytes) continue;
         d->draft_due = false;
-        if (!d->dirty()) text_file::draft_remove(drafts, d->key);
+        if (!d->dirty()) draft_gone(d->key);
         else {
             text_file::Draft q;
             q.path = d->key;
             q.text = d->t.text();
             q.enc = d->enc;
             q.file = d->stamp;
-            text_file::draft_save(drafts, std::move(q));
+            work.push_back(std::move(q));
         }
+    }
+    if (!work.empty()) {
+        draft_wait();
+        draft_busy = true;
+        draft_job = std::thread([this, dir = drafts, work = std::move(work)]() mutable {
+            for (text_file::Draft& q : work) text_file::draft_save(dir, std::move(q));
+            draft_busy = false;
+        });
     }
     save_session();
 }
@@ -590,6 +610,7 @@ bool App::may_close() {
             q.text = d->t.text();
             q.enc = d->enc;
             q.file = d->stamp;
+            draft_wait();
             if (text_file::draft_save(drafts, std::move(q))) {
                 d->draft_due = false;
                 continue;
@@ -610,7 +631,7 @@ bool App::may_close() {
                 }},
                {L"Don't save", [this] {
                     for (auto& d : docs) {
-                        text_file::draft_remove(drafts, d->key);
+                        draft_gone(d->key);
                         d->t.dirty = false;
                     }
                     docs.erase(std::remove_if(docs.begin(), docs.end(), [](const std::unique_ptr<Doc>& d) { return d->is_new(); }), docs.end());

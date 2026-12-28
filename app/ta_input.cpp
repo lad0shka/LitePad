@@ -767,7 +767,7 @@ void App::chr(wchar_t c) {
         field_changed();
         return;
     }
-    if (Doc* d = doc(); d && !d->read) edited(d->t.insert(s, true));
+    if (Doc* d = doc(); d && !d->read) edited(d->t.insert(s, true), true);
 }
 
 void App::timer(UINT_PTR id) {

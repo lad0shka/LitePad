@@ -56,6 +56,7 @@ void Doc::touched() {
     ++ver;
     if (t.changed_from < 0) return;
     syn_n = std::min(syn_n, t.changed_from);
+    if (rows_from < static_cast<int>(rows.size()) - 1) rows_tail = -1;   // the rows of an earlier edit were not counted yet
     rows_from = std::min(rows_from, t.changed_from);
     t.changed_from = -1;
     draft_due = true;
@@ -82,21 +83,39 @@ void App::breaks(const std::wstring& s, std::vector<int>& at) const {
 void App::lay_rows(Doc& d) {
     if (!wraps(d)) return;
     const int n = static_cast<int>(d.t.lines.size());
-    if (d.rows_cols != pg.cols || d.rows.empty()) d.rows_from = 0;
-    if (d.rows_from >= n && static_cast<int>(d.rows.size()) == n + 1) return;
+    if (d.rows_cols != pg.cols || d.rows.empty()) {
+        d.rows_from = 0;
+        d.rows_tail = -1;
+    }
+    const int tail = d.rows_tail, was = static_cast<int>(d.rows.size()) - 1;
+    d.rows_tail = -1;
+    if (d.rows_from >= n && was == n) return;
+    // Typing: the lines below keep their rows, which only move. Counting them all again takes 10 ms in 4 MB.
+    std::vector<int> at;
+    auto count = [&](int l) {
+        const std::wstring& s = d.t.lines[static_cast<size_t>(l)];
+        if (static_cast<int>(s.size()) * 4 <= pg.cols || cells(s, 0, s.size()) <= pg.cols) return 1;
+        breaks(s, at);
+        return static_cast<int>(at.size());
+    };
+    const int old = tail - (n - was);   // the number that line had before
+    if (tail > d.rows_from && tail <= n && old >= d.rows_from && old <= was) {
+        const int first = d.rows[static_cast<size_t>(old)];
+        if (n > was) d.rows.insert(d.rows.begin() + old, static_cast<size_t>(n - was), 0);
+        else if (n < was) d.rows.erase(d.rows.begin() + tail, d.rows.begin() + old);
+        int row = d.rows[static_cast<size_t>(d.rows_from)];
+        for (int l = d.rows_from; l < tail; ++l) {
+            d.rows[static_cast<size_t>(l)] = row;
+            row += count(l);
+        }
+        if (n != was || row != first) for (int l = tail; l <= n; ++l) d.rows[static_cast<size_t>(l)] += row - first;
+        d.rows_from = n;
+        return;
+    }
     d.rows_from = std::min(d.rows_from, std::max(0, static_cast<int>(d.rows.size()) - 1));
     d.rows.resize(static_cast<size_t>(n) + 1);
     if (d.rows_from == 0) d.rows[0] = 0;
-    std::vector<int> at;
-    for (int l = d.rows_from; l < n; ++l) {
-        const std::wstring& s = d.t.lines[static_cast<size_t>(l)];
-        int k = 1;
-        if (static_cast<int>(s.size()) * 4 > pg.cols && cells(s, 0, s.size()) > pg.cols) {
-            breaks(s, at);
-            k = static_cast<int>(at.size());
-        }
-        d.rows[static_cast<size_t>(l) + 1] = d.rows[static_cast<size_t>(l)] + k;
-    }
+    for (int l = d.rows_from; l < n; ++l) d.rows[static_cast<size_t>(l) + 1] = d.rows[static_cast<size_t>(l)] + count(l);
     d.rows_from = n;
     d.rows_cols = pg.cols;
 }
@@ -491,7 +510,7 @@ void App::count_sel(Doc& d) {
 
 // --- commands ---
 
-void App::edited(bool changed) {
+void App::edited(bool changed, bool one) {
     Doc* d = doc();
     if (!d) return;
     if (changed) {
@@ -499,6 +518,7 @@ void App::edited(bool changed) {
         if (d->strip == Doc::GROWS) d->strip = Doc::NONE;
         SetTimer(hwnd, TM_DRAFT, 1500, nullptr);
     }
+    d->rows_tail = changed && one && d->t.more.empty() ? d->t.caret().at.l + 1 : -1;
     d->touched();
     d->want = -1;
     say.clear();
@@ -540,11 +560,11 @@ bool App::text_key(WPARAM vk, bool ctrl, bool shift, bool alt) {
         return false;
     }
     switch (vk) {
-    case VK_RETURN: edited(t.new_line()); return true;
-    case VK_BACK: edited(t.erase(true, ctrl)); return true;
+    case VK_RETURN: edited(t.new_line(), true); return true;
+    case VK_BACK: edited(t.erase(true, ctrl), true); return true;
     case VK_DELETE:
         if (shift) copy(true);
-        else edited(t.erase(false, ctrl));
+        else edited(t.erase(false, ctrl), true);
         return true;
     case VK_INSERT:
         if (shift) paste();

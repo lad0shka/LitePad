@@ -273,7 +273,11 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_APP_CON: if (g_ready) g_app.con_message(w, l); return 0;
     case WM_CLOSE: if (g_ready && !g_app.may_close()) return 0; break;
     case WM_ENDSESSION:
-        if (g_ready && w) g_app.save_drafts();
+        if (g_ready && w) {   // Windows ends the program right after this
+            g_app.draft_wait();
+            g_app.save_drafts();
+            g_app.draft_wait();
+        }
         return 0;
     case WM_DESTROY:
         keep_place(h);

@@ -97,7 +97,7 @@ def memory(ids):
     return ws / 2**20, private / 2**20
 
 
-def run(cmd, name):
+def run(cmd, name, probe=None):
     env = "".join("%s=%s\0" % v for v in os.environ.items() if not v[0].startswith(("ELECTRON", "VSCODE", "ZED", "NODE", "CLAUDE"))) + "\0"
     job = k32.CreateJobObjectW(None, None)
     si, pi = SI(flags=1, show=4), PI()   # shown without taking the keyboard, where the program respects it
@@ -134,6 +134,8 @@ def run(cmd, name):
         c = cpu(job)
         time.sleep(2)
         res["idle"] = (cpu(job) - c) / 20   # % of one core
+        if probe:
+            res.update(probe(job, windows(ids)))
         res["title"] = [t for _, t in windows(ids)]
         for h, _ in windows(ids):
             u32.PostMessageW(h, 0x10, 0, 0)

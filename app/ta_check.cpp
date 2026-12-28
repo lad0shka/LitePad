@@ -525,6 +525,74 @@ void checks(const std::wstring& dir) {
     a.closed.clear();
     DeleteFileW((dir + L"\\line.json").c_str());
 
+    // Typing in 4 MB of code with wrapping: what a letter costs, and the draft after it.
+    std::string code;
+    for (int i = 0; i < 43000; ++i) code += "static int value_" + std::to_string(i) + "(int a, int b) { return a * 7 + b; }  // line of the test file, nothing more to say here\n";
+    put(dir + L"\\code.cpp", code);
+    OK(a.open(dir + L"\\code.cpp"));
+    a.frame();
+    {
+        LARGE_INTEGER q0, q1, q2, q3, fr;
+        QueryPerformanceFrequency(&fr);
+        auto us = [&](const LARGE_INTEGER& x, const LARGE_INTEGER& y, int n) { return std::to_string((y.QuadPart - x.QuadPart) * 1000000 / fr.QuadPart / n); };
+        QueryPerformanceCounter(&q0);
+        for (int i = 0; i < 40; ++i) type(L"a");
+        QueryPerformanceCounter(&q1);
+        for (int i = 0; i < 40; ++i) { a.need_frame = true; a.frame(); }
+        QueryPerformanceCounter(&q2);
+        text_file::Draft dr;
+        dr.path = L"check:draft";
+        dr.text = a.doc()->t.text();
+        text_file::draft_save(dir + L"\\Drafts", std::move(dr));
+        QueryPerformanceCounter(&q3);
+        g_log += "4 MB of code, wrapped: a letter " + us(q0, q1, 40) + " us, a picture " + us(q1, q2, 40) + " us, the draft (beside the window) " + us(q2, q3, 1) + " us\r\n";
+        text_file::draft_remove(dir + L"\\Drafts", L"check:draft");
+        RemoveDirectoryW((dir + L"\\Drafts").c_str());
+    }
+    // The rows counted only where the text changed are the same as all of them counted again, after 600 edits by chance.
+    {
+        a.close(a.cur, true);
+        std::string few;
+        for (int i = 0; i < 60; ++i) few += std::string(static_cast<size_t>(i * 37 % 400), 'w') + " end of line\n";
+        put(dir + L"\\code.cpp", few);
+        const bool wrap = a.set.wrap;
+        a.set.wrap = true;
+        OK(a.open(dir + L"\\code.cpp"));
+        a.frame();
+        unsigned seed = 7;
+        auto rnd = [&](int n) { return static_cast<int>((seed = seed * 1103515245u + 12345u) >> 16) % n; };
+        int wrong = 0, wrapped = 0;
+        for (int i = 0; i < 600; ++i) {
+            Doc& e = *a.doc();
+            auto spot = [&] { const int l = rnd(static_cast<int>(e.t.lines.size())); return TextPos{l, rnd(static_cast<int>(e.t.lines[static_cast<size_t>(l)].size()) + 1)}; };
+            const TextPos to = spot();
+            e.t.set_caret(to, rnd(4) == 0 ? e.t.clamp({to.l + rnd(3) - 1, rnd(200)}) : to);   // now and then something selected, over a line end too
+            const int what = rnd(8);
+            const size_t before = e.t.lines.size();
+            switch (what) {
+            case 0: case 1: k(VK_RETURN); break;
+            case 2: k(VK_BACK); break;
+            case 3: k(VK_DELETE); break;
+            case 4: k('Z', true); break;
+            case 5: k(VK_BACK, true); break;
+            case 6: k(VK_TAB); break;
+            default: type(L"some words typed here "); break;
+            }
+            a.lay_rows(e);
+            const std::vector<int> quick = e.rows;
+            e.rows_cols = -1;
+            a.lay_rows(e);
+            if (quick != e.rows && ++wrong < 6) g_log += "rows differ: step " + std::to_string(i) + " action " + std::to_string(what) + " lines " + std::to_string(before) + " -> " + std::to_string(e.t.lines.size()) + "\r\n";
+            if (e.rows.back() > static_cast<int>(e.t.lines.size())) ++wrapped;
+        }
+        OK(wrong == 0);
+        OK(wrapped > 300);
+        a.set.wrap = wrap;
+    }
+    a.close(a.cur, true);
+    a.closed.clear();
+    DeleteFileW((dir + L"\\code.cpp").c_str());
+
     // A big log: opened, drawn, searched, typed in.
     std::string many;
     for (int i = 0; many.size() < (50u << 20); ++i) many += "2026-12-28 10:00:00 INFO  request " + std::to_string(i) + " done in 12 ms, 200 OK, nothing else to say about it\n";
