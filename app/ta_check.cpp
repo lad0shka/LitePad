@@ -768,7 +768,7 @@ int run_shot(HINSTANCE hi, const std::wstring& out, const std::wstring& look) {
     else if (sn == L"select") { k(VK_DOWN); k(VK_DOWN); k(VK_DOWN, false, true); k(VK_DOWN, false, true); k(VK_DOWN, false, true); }
     else if (sn == L"bracket") { k(VK_DOWN); k(VK_END); k(VK_DOWN); k(VK_DOWN); k(VK_END); }
     else if (sn == L"console") {
-        for (const wchar_t* d : {L"D:\\Work\\project", L"D:\\Work"}) {
+        for (const wchar_t* d : {num(L"clean", 0) != 0 ? L"P:\\LitePad" : L"D:\\Work\\project", L"D:\\Work"}) {
             auto s = std::make_unique<Shell>();
             s->pty = std::make_unique<ConPty>();
             s->vt = std::make_unique<VtScreen>(a.con_cols, a.con_rows);
@@ -778,6 +778,14 @@ int run_shot(HINSTANCE hi, const std::wstring& out, const std::wstring& look) {
         a.con = true;
         a.focus = FO_CON;
         a.frame();
+        if (num(L"clean", 0) != 0) {   // for the pictures of the README: a prompt with Nerd Font symbols, nothing selected
+            const char* ps = u8"\x1b[38;2;137;180;250m\ue0b6\x1b[48;2;137;180;250;38;2;30;30;46m\uf07b LitePad\x1b[48;2;166;227;161;38;2;137;180;250m\ue0b0\x1b[38;2;30;30;46m \ue725 main \x1b[0;38;2;166;227;161m\ue0b4\x1b[0m ";
+            a.shells[0]->vt->feed(ps);
+            a.shells[0]->vt->feed("\x1b[93m.\\build.bat\x1b[0m test\r\n\x1b[32mALL CHECKS PASSED\x1b[0m (173)\r\n");
+            a.shells[0]->vt->feed(ps);
+            a.shells[0]->vt->feed("\x1b[93mgit\x1b[0m status --short\r\n \x1b[31mM\x1b[0m README.md\r\n");
+            a.shells[0]->vt->feed(ps);
+        } else {
         a.shells[0]->vt->feed("PS D:\\Work\\project> \x1b[93mgit\x1b[0m status\r\nOn branch master\r\n\x1b[32m  new file:   app.cpp\x1b[0m\r\n\x1b[31m  modified:   notes.txt\x1b[0m\r\nPS D:\\Work\\project> ");
         a.shells[0]->vt->feed(u8"\r\n\x1b[38;2;243;139;168m\ue0b6\x1b[48;2;243;139;168;38;2;30;30;46m\uf17a demo\x1b[48;2;250;179;135;38;2;243;139;168m\ue0b0\x1b[38;2;30;30;46m \uf07b ~ \x1b[48;2;166;227;161;38;2;250;179;135m\ue0b0\x1b[38;2;30;30;46m \ue73c v3 \x1b[0;38;2;166;227;161m\ue0b4\x1b[0m \u2605 \u276f \u250c\u2500\u2510");
         a.shells[0]->sel = true;
@@ -785,6 +793,7 @@ int run_shot(HINSTANCE hi, const std::wstring& out, const std::wstring& look) {
         a.shells[0]->a_col = 5;
         a.shells[0]->b_line = 3;
         a.shells[0]->b_col = 12;
+        }
     }
     a.mx = a.my = -1;
     if (v.count(L"mx")) {
